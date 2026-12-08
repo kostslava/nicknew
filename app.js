@@ -1,0 +1,392 @@
+// Jersey Kingdom storefront.
+(function () {
+  const { sb, esc, money, productVisual, toast, CATEGORIES } = window.JK;
+  const T = window.JK_THEME || '3';
+  const base = '/' + T;               // keeps the chosen design while browsing
+  const CART_KEY = 'jk_cart_v2';
+
+  let products = [];
+  let settings = null;
+  let loaded = false;
+  let loadError = null;
+
+  // ---------- data ----------
+  async function load() {
+    try {
+      const [p, s] = await Promise.all([
+        sb.from('products').select('*').eq('active', true).order('sort', { ascending: true }).order('created_at', { ascending: false }),
+        sb.from('settings').select('*').eq('id', 1).single()
+      ]);
+      if (p.error) throw p.error;
+      if (s.error) throw s.error;
+      products = p.data || [];
+      settings = s.data;
+    } catch (e) {
+      loadError = e;
+      console.error(e);
+    }
+    loaded = true;
+  }
+  const bySlug = slug => products.find(p => p.slug === slug);
+  const byId = id => products.find(p => p.id === id);
+
+  // ---------- cart (kept in this browser; prices are recalculated by the server) ----------
+  function getCart() { try { return JSON.parse(localStorage.getItem(CART_KEY)) || []; } catch (_) { return []; } }
+  function setCart(c) { try { localStorage.setItem(CART_KEY, JSON.stringify(c)); } catch (_) {} renderHeader(); }
+  function unitPrice(line) {
+    const p = byId(line.product_id); if (!p || !settings) return 0;
+    return Number(p.price) + (line.patch ? Number(settings.patch_price) : 0) + (line.personalization ? Number(settings.personalization_price) : 0);
+  }
+  function cartLines() { return getCart().filter(l => byId(l.product_id)); }
+  function cartCount() { return cartLines().reduce((n, l) => n + l.qty, 0); }
+  function cartTotal() { return cartLines().reduce((n, l) => n + unitPrice(l) * l.qty, 0); }
+
+  // ---------- routing ----------
+  function route() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const [path, query] = h.split('?');
+    const parts = path.split('/').filter(Boolean);
+    const params = new URLSearchParams(query || '');
+    return { parts, params };
+  }
+  const link = (hash) => `${base}#/${hash}`;
+
+  // ---------- chrome ----------
+  const ICONS = {
+    cart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 13H6L5 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>',
+    search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
+    box: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>'
+  };
+  function logoHTML() {
+    if (T === '3') return `<a class="logo" href="${link('')}">jersey<b>kingdom</b></a>`;
+    if (T === '1') return `<a class="logo" href="${link('')}">Jersey Kingdom</a>`;
+    return `<a class="logo" href="${link('')}"><span class="logo-mark">JK</span>JERSEY KINGDOM</a>`;
+  }
+  function renderHeader() {
+    const s = settings || {};
+    document.getElementById('topbar').innerHTML = T === '1'
+      ? `<div class="topbar"><div class="wrap"><span>Free shipping worldwide</span><span class="hot">Arrives in ${esc(s.delivery_estimate || '10–20 days')}</span></div></div>` : '';
+    const n = cartCount();
+    document.getElementById('header').innerHTML = `<div class="hdr"><div class="wrap">
+      ${logoHTML()}
+      <div class="hdr-actions">
+        <form class="search" role="search" onsubmit="event.preventDefault();location.hash='#/shop?q='+encodeURIComponent(this.q.value)">
+          <label class="sr" for="q">Search shirts</label><input id="q" name="q" type="search" placeholder="Search">
+        </form>
+        <a class="icon-btn" href="${link('track')}" aria-label="Track an order">${ICONS.box}</a>
+        <a class="icon-btn" href="${link('cart')}" aria-label="Cart, ${n} items">${ICONS.cart}<span class="count" data-n="${n}">${n}</span></a>
+      </div></div></div>`;
+  }
+  function renderFooter() {
+    const s = settings || {};
+    const big = T === '3' ? 'jersey<b>kingdom</b>' : T === '1' ? 'Jersey<br>Kingdom' : 'Jersey Kingdom';
+    document.getElementById('footer').innerHTML = `<div class="ftr"><div class="wrap ftr-grid">
+      <div><div class="big">${big}</div><p class="hint" style="margin-top:10px">${s.contact_email ? 'Questions? <a href="mailto:' + esc(s.contact_email) + '">' + esc(s.contact_email) + '</a>' : ''}</p></div>
+      <nav aria-label="Help">
+        <a href="${link('info/shipping')}">Shipping</a><a href="${link('info/returns')}">Returns</a>
+        <a href="${link('info/sizes')}">Size guide</a><a href="${link('track')}">Track order</a>
+        <a href="${link('info/contact')}">Contact</a><a href="${link('info/privacy')}">Privacy</a>
+      </nav>
+      <div><div class="hint" style="margin-bottom:8px">Design</div><div class="design-switch">
+        ${['1', '2', '3'].map(d => `<a href="/${d}${location.hash}" class="${d === T ? 'on' : ''}" aria-label="Design ${d}"><span>${d}</span></a>`).join('')}
+      </div><p class="hint" style="margin-top:14px">© ${new Date().getFullYear()} Jersey Kingdom</p></div>
+    </div></div>`;
+  }
+
+  // ---------- pieces ----------
+  function tagFor(p) {
+    if (p.category === 'retro') return `<span class="tag dark">Retro</span>`;
+    if (p.featured) return `<span class="tag">New</span>`;
+    return '';
+  }
+  function card(p) {
+    const meta = `${esc(p.subtitle || '')}${p.fit === 'player' ? ' · Player fit' : ''}`;
+    return `<a class="card" href="${link('p/' + encodeURIComponent(p.slug))}">
+      <div class="card-img">${tagFor(p)}${productVisual(p, 150)}</div>
+      <div class="card-body">
+        <div class="card-meta">${meta}</div>
+        <div class="card-row"><span class="nm">${esc(p.name)}</span>${T === '2'
+          ? `<span class="card-foot"><span>${money(p.price)}</span><span class="card-cta">VIEW DETAILS ↗</span></span>`
+          : `<span>${money(p.price)}</span>`}</div>
+      </div></a>`;
+  }
+  function pills(active, q) {
+    const items = [['', T === '3' ? 'Everything' : 'All']].concat(CATEGORIES.filter(([k]) => products.some(p => p.category === k)));
+    return `<nav class="pills" aria-label="Collections">${items.map(([k, label]) =>
+      `<a class="pill ${active === k ? 'on' : ''}" href="${link('shop' + (k ? '?c=' + k : ''))}">${esc(label)}</a>`).join('')}</nav>`;
+  }
+  function grid(list) {
+    if (!list.length) return `<div class="empty"><strong>No shirts here yet.</strong><br>Try another collection.</div>`;
+    return `<div class="grid">${list.map(card).join('')}</div>`;
+  }
+  function trust() {
+    const s = settings || {};
+    const rd = s.return_days ? `${s.return_days} days` : '—';
+    if (T === '1') return `<section class="trust wrap"><div><b>FREE</b><span>Shipping on every order</span></div><div><b>${esc(s.delivery_estimate || '')}</b><span>Delivery, tracked</span></div><div><b>${esc(rd).toUpperCase()}</b><span>Returns on unworn shirts</span></div></section>`;
+    if (T === '2') return `<section class="trust"><div><b>Free shipping</b><span>On every order</span></div><div><b>${esc(s.delivery_estimate || '')}</b><span>Tracked delivery</span></div><div><b>${esc(rd)}</b><span>Returns, unworn</span></div></section>`;
+    return `<section class="trust"><div><b>Free shipping</b><span>Every order</span></div><div><b>Arrives in</b><span>${esc(s.delivery_estimate || '')}, tracked</span></div><div><b>Returns</b><span>${esc(rd)}, unworn</span></div></section>`;
+  }
+  function promo() {
+    const s = settings || {};
+    const extras = `Name and number +${money(s.personalization_price)}. Patch +${money(s.patch_price)}. Printed to order, so custom shirts are final sale.`;
+    if (T === '1') return `<section class="promo"><div class="promo-k">Personalisation</div><div style="display:flex;align-items:center;gap:18px"><div class="num">10</div><div><div class="display" style="font-size:28px;line-height:1">Your name.<br>Your number.</div></div></div><p class="hint" style="margin:0;color:#bbb;opacity:1">${extras}</p><a class="btn" href="${link('shop')}">Build your shirt</a></section>`;
+    if (T === '2') return `<section class="promo"><div class="promo-k">Make it yours</div><h3 style="margin:0;font-size:24px;letter-spacing:-.05em">Patches + personalisation</h3><p style="margin:0;color:#bbb;font-size:14px">${extras}</p><a class="btn" href="${link('shop')}">Customise a shirt</a></section>`;
+    return `<section class="promo"><h3>Put your name on it.</h3><p style="margin:0;font-size:15px;line-height:1.45">${extras}</p><a class="btn" href="${link('shop')}">Customise a shirt</a></section>`;
+  }
+  function hero() {
+    if (T === '1') return `<section class="hero"><div class="wrap"><div class="hero-top"><span>Season 25/26</span><span style="color:#E10600">● New kits in</span></div>
+      <h1>Wear<br>the<br><em>match.</em></h1>
+      <p>Home, away and retro shirts. Your name and number on the back, if you want it.</p>
+      <div class="hero-actions"><a class="btn" href="${link('shop')}">Shop shirts</a><a class="btn alt" href="${link('shop?c=retro')}">Retro</a></div></div></section>`;
+    if (T === '2') return `<section class="hero"><div class="wrap"><h1>Top picks</h1></div></section>`;
+    return `<section class="hero"><div class="wrap"><div class="hero-top">New season, new shirts</div>
+      <h1>Kits for the real ones</h1>
+      <p>Home, away and retro shirts from clubs with real terraces. Custom number + name</p>
+      <div class="hero-actions"><a class="btn" href="${link('shop')}">Shop shirts</a><a class="btn alt" href="${link('shop?c=retro')}">Retro room</a></div></div></section>`;
+  }
+
+  // ---------- pages ----------
+  function homePage() {
+    const featured = products.filter(p => p.featured);
+    const list = (featured.length ? featured : products).slice(0, 8);
+    const title = T === '1' ? "This week's lineup" : T === '2' ? '' : 'On the terrace';
+    const body = `<div class="wrap">
+      <section class="section">
+        ${title ? `<div class="section-head"><h2>${title}</h2><a href="${link('shop')}">See all</a></div>` : ''}
+        <div style="margin-bottom:18px">${pills('')}</div>
+        ${grid(list)}
+      </section>
+      ${promo()}
+      ${trust()}
+    </div>`;
+    return hero() + (T === '3' ? `<div class="shop-sheet">${body}</div>` : body);
+  }
+  function shopPage(params) {
+    const c = params.get('c') || '';
+    const q = (params.get('q') || '').trim().toLowerCase();
+    let list = products.filter(p => !c || p.category === c);
+    if (q) list = list.filter(p => [p.name, p.subtitle, p.category, p.description].join(' ').toLowerCase().includes(q));
+    const label = q ? `Results for “${esc(params.get('q'))}”` : (CATEGORIES.find(([k]) => k === c) || [, 'All shirts'])[1];
+    return `<div class="wrap"><div class="page-title"><h1>${label}</h1></div>
+      <section class="section" style="padding-top:16px"><div style="margin-bottom:18px">${pills(c)}</div>${grid(list)}</section></div>`;
+  }
+
+  let pdpState = {};
+  function productPage(slug) {
+    const p = bySlug(slug);
+    if (!p) return notFound();
+    const s = settings;
+    pdpState = { id: p.id, size: '', qty: 1, img: 0 };
+    const imgs = p.images || [];
+    const fitNote = p.fit === 'player' ? 'Player fit: slim and stretchy. Size up one.' : 'Fan fit: relaxed. Take your usual size.';
+    document.title = `${p.name} · Jersey Kingdom`;
+    return `<div class="wrap"><div class="pdp">
+      <div>
+        <div class="gallery-main" id="gMain">${imgs.length ? `<img src="${esc(imgs[0])}" alt="${esc(p.name)}">` : productVisual(p, 300)}</div>
+        ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((src, i) => `<button class="thumb ${i === 0 ? 'on' : ''}" data-img="${i}" aria-label="Photo ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>` : ''}
+      </div>
+      <div>
+        <div class="card-meta" style="opacity:.7">${esc(p.subtitle)}${p.fit === 'player' ? ' · Player fit' : ' · Fan fit'}</div>
+        <h1>${esc(p.name)}</h1>
+        <div class="price-big" id="pdpPrice">${money(p.price)}</div>
+        ${p.description ? `<p class="hint" style="font-size:15px;opacity:.85">${esc(p.description)}</p>` : ''}
+        <div class="opt-label"><span>Size</span><a href="${link('info/sizes')}" style="font-weight:600">Size guide</a></div>
+        <div class="sizes" role="group" aria-label="Size">${(p.sizes || []).map(sz => `<button class="size" data-size="${esc(sz)}">${esc(sz)}</button>`).join('')}</div>
+        <p class="hint" style="margin:8px 0 0">${fitNote}</p>
+        ${(s.patch_options || []).length ? `<div class="opt-label"><label for="patch">Patch</label><span class="hint">+${money(s.patch_price)}</span></div>
+        <div class="field"><select id="patch"><option value="">None</option>${s.patch_options.map(o => `<option>${esc(o)}</option>`).join('')}</select></div>` : ''}
+        <div class="opt-label"><label for="perso">Name and number</label><span class="hint">+${money(s.personalization_price)}</span></div>
+        <div class="field"><input id="perso" maxlength="24" placeholder="e.g. SMITH 9 (leave empty for none)"></div>
+        <div class="opt-label"><span>Quantity</span></div>
+        <div class="qty"><button data-qty="-1" aria-label="Less">−</button><span id="qtyV">1</span><button data-qty="1" aria-label="More">+</button></div>
+        <p class="err" id="pdpErr" style="min-height:20px;margin:14px 0 6px"></p>
+        <button class="btn block ${T === '3' ? 'green' : ''}" id="addBtn">Add to cart · ${money(p.price)}</button>
+        <div class="perks">
+          <div><b>Shipping</b><span>Free · arrives in ${esc(s.delivery_estimate)}</span></div>
+          <div><b>Returns</b><span>${s.return_days} days on unworn, non-custom shirts</span></div>
+        </div>
+      </div></div></div>`;
+  }
+  function bindProduct() {
+    const p = byId(pdpState.id); if (!p) return;
+    const imgs = p.images || [];
+    const priceNow = () => {
+      const patch = document.getElementById('patch')?.value || '';
+      const perso = (document.getElementById('perso')?.value || '').trim();
+      return unitPrice({ product_id: p.id, patch, personalization: perso }) * pdpState.qty;
+    };
+    const refresh = () => {
+      document.getElementById('addBtn').textContent = `Add to cart · ${money(priceNow())}`;
+      document.getElementById('qtyV').textContent = pdpState.qty;
+    };
+    document.querySelectorAll('.thumb').forEach(b => b.onclick = () => {
+      const i = +b.dataset.img; document.getElementById('gMain').innerHTML = `<img src="${esc(imgs[i])}" alt="${esc(p.name)}">`;
+      document.querySelectorAll('.thumb').forEach(x => x.classList.toggle('on', x === b));
+    });
+    document.querySelectorAll('.size').forEach(b => b.onclick = () => {
+      pdpState.size = b.dataset.size;
+      document.querySelectorAll('.size').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      document.getElementById('pdpErr').textContent = '';
+    });
+    document.querySelectorAll('[data-qty]').forEach(b => b.onclick = () => { pdpState.qty = Math.max(1, Math.min(20, pdpState.qty + +b.dataset.qty)); refresh(); });
+    ['patch', 'perso'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = refresh; });
+    document.getElementById('addBtn').onclick = () => {
+      if (!pdpState.size) { document.getElementById('pdpErr').textContent = 'Choose a size first.'; return; }
+      const patch = document.getElementById('patch')?.value || '';
+      const perso = (document.getElementById('perso')?.value || '').trim().toUpperCase();
+      const cart = getCart();
+      const same = cart.find(l => l.product_id === p.id && l.size === pdpState.size && (l.patch || '') === patch && (l.personalization || '') === perso);
+      if (same) same.qty = Math.min(20, same.qty + pdpState.qty);
+      else cart.push({ key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), product_id: p.id, size: pdpState.size, qty: pdpState.qty, patch, personalization: perso });
+      setCart(cart);
+      toast('Added to your cart');
+    };
+  }
+
+  function linesHTML(editable) {
+    return cartLines().map(l => {
+      const p = byId(l.product_id);
+      const extras = [l.patch ? `${esc(l.patch)} patch` : '', l.personalization ? `“${esc(l.personalization)}”` : ''].filter(Boolean).join(' · ');
+      return `<div class="cart-line">
+        <a class="cart-thumb" href="${link('p/' + encodeURIComponent(p.slug))}">${productVisual(p, 70)}</a>
+        <div><h3>${esc(p.name)}</h3><p>Size ${esc(l.size)} · Qty ${l.qty}${extras ? '<br>' + extras : ''}</p>
+        ${editable ? `<div style="display:flex;gap:14px;align-items:center;margin-top:6px"><div class="qty" style="transform:scale(.85);transform-origin:left"><button data-k="${l.key}" data-d="-1" aria-label="Less">−</button><span>${l.qty}</span><button data-k="${l.key}" data-d="1" aria-label="More">+</button></div><button class="link-btn" data-rm="${l.key}">Remove</button></div>` : ''}</div>
+        <b>${money(unitPrice(l) * l.qty)}</b></div>`;
+    }).join('');
+  }
+  function cartPage() {
+    const lines = cartLines();
+    if (!lines.length) return `<div class="wrap"><div class="page-title"><h1>Your cart</h1></div><div class="section"><div class="empty"><strong>Your cart is empty.</strong><br><br><a class="btn ${T === '3' ? 'green' : ''}" href="${link('shop')}">Shop shirts</a></div></div></div>`;
+    return `<div class="wrap" style="max-width:760px"><div class="page-title"><h1>Your cart</h1></div>
+      <div id="lines">${linesHTML(true)}</div>
+      <div class="summary"><div><span>Subtotal</span><b>${money(cartTotal())}</b></div><div><span>Shipping</span><b>Free</b></div><div class="total"><span>Total (USD)</span><span>${money(cartTotal())}</span></div></div>
+      <a class="btn block ${T === '3' ? 'green' : ''}" href="${link('checkout')}">Checkout</a>
+      <p class="hint" style="text-align:center;margin:14px 0 40px">Arrives in ${esc(settings.delivery_estimate)}. Pay with PayPal after placing your order.</p></div>`;
+  }
+  function bindCart() {
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+      const c = getCart(); const l = c.find(x => x.key === b.dataset.k); if (!l) return;
+      l.qty = Math.max(1, Math.min(20, l.qty + +b.dataset.d)); setCart(c); render();
+    });
+    document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { setCart(getCart().filter(x => x.key !== b.dataset.rm)); render(); });
+  }
+
+  function checkoutPage() {
+    if (!cartLines().length) return cartPage();
+    const f = (id, label, attrs = '', cls = '') => `<div class="field ${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" ${attrs}></div>`;
+    return `<div class="wrap"><div class="page-title"><h1>Checkout</h1></div><div class="co">
+      <form id="coForm" novalidate>
+        <div class="form-grid">
+          ${f('name', 'Full name', 'required autocomplete="name"', 'full')}
+          ${f('email', 'Email', 'type="email" required autocomplete="email"')}
+          ${f('phone', 'Phone', 'type="tel" autocomplete="tel"')}
+          ${f('street', 'Street address', 'required autocomplete="street-address"', 'full')}
+          ${f('city', 'City', 'required autocomplete="address-level2"')}
+          ${f('region', 'Province / State', 'autocomplete="address-level1"')}
+          ${f('postal', 'Postal / ZIP code', 'required autocomplete="postal-code"')}
+          ${f('country', 'Country', 'required autocomplete="country-name"')}
+          <div class="field full"><label for="note">Order note (optional)</label><textarea id="note" name="note"></textarea></div>
+        </div>
+        <p class="err" id="coErr" style="min-height:20px"></p>
+        <button class="btn block ${T === '3' ? 'green' : ''}" id="coBtn" type="submit">Place order · ${money(cartTotal())}</button>
+        <p class="hint">After placing the order you'll get the exact amount and a PayPal link. We ship once payment is confirmed.</p>
+      </form>
+      <aside class="box"><h2 style="margin-top:0">Your order</h2>${linesHTML(false)}
+        <div class="summary"><div><span>Shipping</span><b>Free</b></div><div class="total"><span>Total (USD)</span><span>${money(cartTotal())}</span></div></div>
+        <p class="hint">Arrives in ${esc(settings.delivery_estimate)} after payment.</p></aside>
+    </div></div>`;
+  }
+  function bindCheckout() {
+    const form = document.getElementById('coForm'); if (!form) return;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(form).entries());
+      const err = document.getElementById('coErr');
+      const missing = ['name', 'email', 'street', 'city', 'postal', 'country'].filter(k => !String(v[k] || '').trim());
+      if (missing.length) { err.textContent = 'Please fill in every required field.'; form.elements[missing[0]].focus(); return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) { err.textContent = 'Enter a valid email address.'; form.email.focus(); return; }
+      const btn = document.getElementById('coBtn'); btn.disabled = true; btn.textContent = 'Placing order…'; err.textContent = '';
+      const cart = cartLines().map(l => ({ product_id: l.product_id, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
+      const { data, error } = await sb.rpc('place_order', { customer: v, cart });
+      if (error) { err.textContent = error.message || 'Something went wrong. Please try again.'; btn.disabled = false; btn.textContent = `Place order · ${money(cartTotal())}`; return; }
+      setCart([]);
+      try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: data.ref, email: v.email })); } catch (_) {}
+      location.hash = `#/order/${encodeURIComponent(data.ref)}?e=${encodeURIComponent(v.email)}`;
+    };
+  }
+
+  async function orderPage(ref, email) {
+    const app = document.getElementById('app');
+    const { data, error } = await sb.rpc('get_order', { order_ref: ref, order_email: email || '' });
+    if (error || !data) { app.innerHTML = `<div class="wrap"><div class="page-title"><h1>Order not found</h1></div><p class="hint">Check the order reference and email.</p><a class="btn" href="${link('track')}">Try again</a><div style="height:40px"></div></div>`; return; }
+    const s = settings;
+    const handle = String(s.paypal_handle || '').replace(/^@/, '').replace(/^https?:\/\/(www\.)?paypal\.me\//i, '').replace(/\/.*$/, '');
+    const payUrl = `https://www.paypal.me/${encodeURIComponent(handle)}/${Number(data.total).toFixed(2)}USD`;
+    const statusLabel = { awaiting_payment: 'Awaiting payment', paid: 'Paid · preparing', shipped: 'Shipped', completed: 'Delivered', cancelled: 'Cancelled' }[data.status] || data.status;
+    const items = data.items.map(i => `<div class="kv"><span>${esc(i.name)} × ${i.qty} (${esc(i.size)})${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · “' + esc(i.personalization) + '”' : ''}</span><b>${money(i.unit_price * i.qty)}</b></div>`).join('');
+    app.innerHTML = `<div class="wrap" style="max-width:680px"><div class="page-title"><h1>${data.status === 'awaiting_payment' ? 'Almost done' : 'Your order'}</h1></div>
+      <div class="box" style="margin:16px 0 40px">
+        ${data.status === 'awaiting_payment' ? `<div class="hint">Send this amount on PayPal</div><div class="pay-amount">${money(data.total)}</div>
+        <p style="line-height:1.5">${esc(s.payment_instructions)}</p>
+        <a class="btn block ${T === '3' ? 'green' : ''}" href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ${money(data.total)} with PayPal</a>
+        <p class="hint" style="margin-top:10px">Put <b>${esc(data.ref)}</b> in the PayPal note so we can match your payment.</p>` : ''}
+        <div class="kv"><span>Order</span><b>${esc(data.ref)}</b></div>
+        <div class="kv"><span>Status</span><span class="status">${esc(statusLabel)}</span></div>
+        ${data.tracking ? `<div class="kv"><span>Tracking</span><b>${esc(data.tracking)}</b></div>` : ''}
+        ${items}
+        <div class="kv"><span>Shipping</span><b>Free</b></div>
+        <div class="kv" style="font-weight:800;font-size:18px"><span>Total</span><span>${money(data.total)}</span></div>
+      </div></div>`;
+  }
+  function trackPage() {
+    let last = {}; try { last = JSON.parse(sessionStorage.getItem('jk_last_order')) || {}; } catch (_) {}
+    return `<div class="wrap" style="max-width:560px"><div class="page-title"><h1>Track your order</h1></div>
+      <form id="trackForm" class="form-grid" style="grid-template-columns:1fr;margin:16px 0 50px">
+        <div class="field"><label for="tref">Order reference</label><input id="tref" required placeholder="JK-XXXXXX" value="${esc(last.ref || '')}"></div>
+        <div class="field"><label for="temail">Email used at checkout</label><input id="temail" type="email" required value="${esc(last.email || '')}"></div>
+        <button class="btn ${T === '3' ? 'green' : ''}" type="submit">Find order</button>
+      </form></div>`;
+  }
+  function bindTrack() {
+    const f = document.getElementById('trackForm'); if (!f) return;
+    f.onsubmit = e => { e.preventDefault(); location.hash = `#/order/${encodeURIComponent(f.tref.value.trim())}?e=${encodeURIComponent(f.temail.value.trim())}`; };
+  }
+  function infoPage(key) {
+    const s = settings;
+    const contact = s.contact_email ? `<a href="mailto:${esc(s.contact_email)}">${esc(s.contact_email)}</a>` : 'the email on your order confirmation';
+    const pages = {
+      shipping: ['Shipping', `<p>Shipping is free on every order. Orders are made and shipped after payment is confirmed and usually arrive in <b>${esc(s.delivery_estimate)}</b>. You'll get a tracking number once your order ships.</p>`],
+      returns: ['Returns', `<p>You can return unworn shirts with tags within <b>${s.return_days} days</b> of delivery. Shirts with a name, number or patch are printed to order and can't be returned unless they arrive damaged or wrong.</p><p>To start a return, email ${contact} with your order reference.</p>`],
+      sizes: ['Size guide', `<p><b>Fan fit</b> is relaxed: take your usual size. <b>Player fit</b> is slim and stretchy: size up one.</p><table style="width:100%;border-collapse:collapse;font-size:15px"><thead><tr><th style="text-align:left;padding:8px 0">Size</th><th style="text-align:left">Chest (cm)</th><th style="text-align:left">Length (cm)</th></tr></thead><tbody>${[['S', '96–101', '70'], ['M', '101–106', '72'], ['L', '106–111', '74'], ['XL', '111–116', '76'], ['XXL', '116–121', '78']].map(r => `<tr style="border-top:1px solid rgba(127,127,127,.35)"><td style="padding:8px 0">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table><p class="hint">Measurements are approximate. Check the product description for exceptions.</p>`],
+      contact: ['Contact', `<p>Questions about sizing, custom prints or an order? Email ${contact} and include your order reference if you have one.</p>`],
+      privacy: ['Privacy', `<p>We collect your name, email, phone and shipping address only to fulfil and ship your order and to contact you about it. We don't sell your data. Payments are handled by PayPal; we never see your card details. Email ${contact} to ask for your data to be deleted.</p>`]
+    };
+    const pg = pages[key]; if (!pg) return notFound();
+    return `<div class="wrap"><div class="page-title"><h1>${pg[0]}</h1></div><div class="prose">${pg[1]}</div></div>`;
+  }
+  function notFound() { return `<div class="wrap"><div class="page-title"><h1>Not found</h1></div><p class="hint">That page doesn't exist.</p><a class="btn" href="${link('')}">Back to the shop</a><div style="height:40px"></div></div>`; }
+
+  // ---------- render ----------
+  function render() {
+    renderHeader(); renderFooter();
+    const app = document.getElementById('app');
+    if (!loaded) { app.innerHTML = `<div class="wrap section"><div class="grid">${'<div class="skeleton"></div>'.repeat(4)}</div></div>`; return; }
+    if (loadError || !settings) { app.innerHTML = `<div class="wrap section"><div class="empty"><strong>The shop couldn't load.</strong><br>Please refresh in a moment.</div></div>`; return; }
+    document.title = 'Jersey Kingdom · Football shirts';
+    const { parts, params } = route();
+    const [a, b] = parts;
+    if (!a) { app.innerHTML = homePage(); }
+    else if (a === 'shop') { app.innerHTML = shopPage(params); }
+    else if (a === 'p') { app.innerHTML = productPage(decodeURIComponent(b || '')); bindProduct(); }
+    else if (a === 'cart') { app.innerHTML = cartPage(); bindCart(); }
+    else if (a === 'checkout') { app.innerHTML = checkoutPage(); bindCheckout(); }
+    else if (a === 'order') { app.innerHTML = `<div class="wrap section"><p class="hint">Loading your order…</p></div>`; orderPage(decodeURIComponent(b || ''), params.get('e')); }
+    else if (a === 'track') { app.innerHTML = trackPage(); bindTrack(); }
+    else if (a === 'info') { app.innerHTML = infoPage(b); }
+    else app.innerHTML = notFound();
+  }
+  let lastHash = null;
+  window.addEventListener('hashchange', () => { render(); if (!location.hash.startsWith('#/order')) window.scrollTo(0, 0); });
+  render();
+  load().then(render);
+})();
