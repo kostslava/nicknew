@@ -1,6 +1,6 @@
 // Jersey Kingdom storefront.
 (function () {
-  const { sb, esc, money, productVisual, toast, CATEGORIES, SUPPORT_EMAIL } = window.JK;
+  const { sb, esc, money, productVisual, toast, CATEGORIES, SUPPORT_EMAIL, versionInfo, soldVersions, priceLabel } = window.JK;
   const CART_KEY = 'jk_cart_v2';
 
   let products = [];
@@ -35,9 +35,15 @@
   // ---------- cart (kept in this browser; prices are recalculated by the server) ----------
   function getCart() { try { return JSON.parse(localStorage.getItem(CART_KEY)) || []; } catch (_) { return []; } }
   function setCart(c) { try { localStorage.setItem(CART_KEY, JSON.stringify(c)); } catch (_) {} renderHeader(); }
+  // The version a cart line is for. Older lines have none: use the first version the product sells.
+  function lineVersion(p, line) {
+    const sold = soldVersions(p);
+    return sold.find(v => v.key === line.version) || (line.version ? null : sold[0]) || null;
+  }
   function unitPrice(line) {
     const p = byId(line.product_id); if (!p || !settings) return 0;
-    return Number(p.price) + (line.patch ? Number(settings.patch_price) : 0) + (line.personalization ? Number(settings.personalization_price) : 0);
+    const v = lineVersion(p, line);
+    return (v ? v.price : Number(p.price)) + (line.patch ? Number(settings.patch_price) : 0) + (line.personalization ? Number(settings.personalization_price) : 0);
   }
   function cartLines() { return getCart().filter(l => byId(l.product_id)); }
   function cartCount() { return cartLines().reduce((n, l) => n + l.qty, 0); }
@@ -95,12 +101,12 @@
     return '';
   }
   function card(p) {
-    const meta = `${esc(p.subtitle || '')}${p.fit === 'player' ? ' · Player fit' : ''}`;
+    const meta = `${esc(p.subtitle || '')}${soldVersions(p).length > 1 ? ' · Fan & player' : ''}`;
     return `<a class="card" href="${link('p/' + encodeURIComponent(p.slug))}">
       <div class="card-img">${tagFor(p)}${productVisual(p, 150)}</div>
       <div class="card-body">
         <div class="card-meta">${meta}</div>
-        <div class="card-row"><span class="nm">${esc(p.name)}</span><span>${money(p.price)}</span></div>
+        <div class="card-row"><span class="nm">${esc(p.name)}</span><span>${priceLabel(p)}</span></div>
         ${reviewsOf(p.id).length ? `<div class="card-rating"><span class="stars" aria-hidden="true">★</span> ${avgOf(reviewsOf(p.id)).toFixed(1)} <span>(${reviewsOf(p.id).length})</span></div>` : ''}
       </div></a>`;
   }
@@ -205,9 +211,10 @@
     const p = bySlug(slug);
     if (!p) return notFound();
     const s = settings;
-    pdpState = { id: p.id, size: '', qty: 1, img: 0 };
+    const versions = soldVersions(p);
+    const firstInStock = versions.find(v => v.status === 'in_stock');
+    pdpState = { id: p.id, size: '', qty: 1, img: 0, version: firstInStock ? firstInStock.key : '' };
     const imgs = p.images || [];
-    const fitNote = p.fit === 'player' ? 'Player fit: slim and stretchy. Size up one.' : 'Fan fit: relaxed. Take your usual size.';
     document.title = `${p.name} · Jersey Kingdom`;
     return `<div class="wrap"><div class="pdp">
       <div>
@@ -217,14 +224,17 @@
         ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((src, i) => `<button class="thumb ${i === 0 ? 'on' : ''}" data-img="${i}" aria-label="Photo ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>` : ''}
       </div>
       <div>
-        <div class="card-meta" style="opacity:.7">${esc(p.subtitle)}${p.fit === 'player' ? ' · Player fit' : ' · Fan fit'}</div>
+        <div class="card-meta" style="opacity:.7">${esc(p.subtitle)}</div>
         <h1>${esc(p.name)}</h1>
         ${ratingLine(p.id)}
-        <div class="price-big" id="pdpPrice">${money(p.price)}</div>
+        <div class="price-big" id="pdpPrice">${firstInStock ? money(firstInStock.price) : priceLabel(p)}</div>
         ${p.description ? `<p class="hint" style="font-size:15px;opacity:.85">${esc(p.description)}</p>` : ''}
+        <div class="opt-label"><span>Version</span></div>
+        <div class="versions" role="radiogroup" aria-label="Version">${versions.map(v => `<button type="button" class="version ${v.key === pdpState.version ? 'on' : ''}" data-version="${v.key}" role="radio" aria-checked="${v.key === pdpState.version}" ${v.status === 'out_of_stock' ? 'disabled' : ''}>
+          <span class="v-top"><b>${esc(v.label)}</b><span>${v.status === 'out_of_stock' ? 'Out of stock' : money(v.price)}</span></span>
+          <small>${esc(v.note)}</small></button>`).join('')}</div>
         <div class="opt-label"><span>Size</span><a href="${link('info/sizes')}" style="font-weight:600">Size guide</a></div>
         <div class="sizes" role="group" aria-label="Size">${(p.sizes || []).map(sz => `<button class="size" data-size="${esc(sz)}">${esc(sz)}</button>`).join('')}</div>
-        <p class="hint" style="margin:8px 0 0">${fitNote}</p>
         ${(s.patch_options || []).length ? `<div class="opt-label"><label for="patch">Patch</label><span class="hint">+${money(s.patch_price)}</span></div>
         <div class="field"><select id="patch"><option value="">None</option>${s.patch_options.map(o => `<option>${esc(o)}</option>`).join('')}</select></div>` : ''}
         <div class="opt-label"><label for="perso">Name and number</label><span class="hint">+${money(s.personalization_price)}</span></div>
@@ -232,7 +242,7 @@
         <div class="opt-label"><span>Quantity</span></div>
         <div class="qty"><button data-qty="-1" aria-label="Less">−</button><span id="qtyV">1</span><button data-qty="1" aria-label="More">+</button></div>
         <p class="err" id="pdpErr" style="min-height:20px;margin:14px 0 6px"></p>
-        <button class="btn block green" id="addBtn">Add to cart · ${money(p.price)}</button>
+        <button class="btn block green" id="addBtn" ${firstInStock ? '' : 'disabled'}>${firstInStock ? `Add to cart · ${money(firstInStock.price)}` : 'Out of stock'}</button>
         <div class="perks">
           <div><b>Shipping</b><span>Free · arrives in ${esc(s.delivery_estimate)}</span></div>
           <div><b>Returns</b><span>${s.return_days} days on unworn, non-custom shirts</span></div>
@@ -307,12 +317,20 @@
     const priceNow = () => {
       const patch = document.getElementById('patch')?.value || '';
       const perso = (document.getElementById('perso')?.value || '').trim();
-      return unitPrice({ product_id: p.id, patch, personalization: perso }) * pdpState.qty;
+      return unitPrice({ product_id: p.id, version: pdpState.version, patch, personalization: perso }) * pdpState.qty;
     };
     const refresh = () => {
+      if (!pdpState.version) return;
+      const v = soldVersions(p).find(x => x.key === pdpState.version);
+      document.getElementById('pdpPrice').textContent = money(v.price);
       document.getElementById('addBtn').textContent = `Add to cart · ${money(priceNow())}`;
       document.getElementById('qtyV').textContent = pdpState.qty;
     };
+    document.querySelectorAll('[data-version]').forEach(b => b.onclick = () => {
+      pdpState.version = b.dataset.version;
+      document.querySelectorAll('[data-version]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+      refresh();
+    });
     bindGallery(imgs.length);
     bindReviews();
     document.querySelectorAll('.size').forEach(b => b.onclick = () => {
@@ -323,13 +341,14 @@
     document.querySelectorAll('[data-qty]').forEach(b => b.onclick = () => { pdpState.qty = Math.max(1, Math.min(20, pdpState.qty + +b.dataset.qty)); refresh(); });
     ['patch', 'perso'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = refresh; });
     document.getElementById('addBtn').onclick = () => {
+      if (!pdpState.version) { document.getElementById('pdpErr').textContent = 'This shirt is out of stock.'; return; }
       if (!pdpState.size) { document.getElementById('pdpErr').textContent = 'Choose a size first.'; return; }
       const patch = document.getElementById('patch')?.value || '';
       const perso = (document.getElementById('perso')?.value || '').trim().toUpperCase();
       const cart = getCart();
-      const same = cart.find(l => l.product_id === p.id && l.size === pdpState.size && (l.patch || '') === patch && (l.personalization || '') === perso);
+      const same = cart.find(l => l.product_id === p.id && (l.version || '') === pdpState.version && l.size === pdpState.size && (l.patch || '') === patch && (l.personalization || '') === perso);
       if (same) same.qty = Math.min(20, same.qty + pdpState.qty);
-      else cart.push({ key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), product_id: p.id, size: pdpState.size, qty: pdpState.qty, patch, personalization: perso });
+      else cart.push({ key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), product_id: p.id, version: pdpState.version, size: pdpState.size, qty: pdpState.qty, patch, personalization: perso });
       setCart(cart);
       toast('Added to your cart');
     };
@@ -341,7 +360,7 @@
       const extras = [l.patch ? `${esc(l.patch)} patch` : '', l.personalization ? `“${esc(l.personalization)}”` : ''].filter(Boolean).join(' · ');
       return `<div class="cart-line">
         <a class="cart-thumb" href="${link('p/' + encodeURIComponent(p.slug))}">${productVisual(p, 70)}</a>
-        <div><h3>${esc(p.name)}</h3><p>Size ${esc(l.size)} · Qty ${l.qty}${extras ? '<br>' + extras : ''}</p>
+        <div><h3>${esc(p.name)}</h3><p>${lineVersion(p, l) ? esc(lineVersion(p, l).label) + ' · ' : ''}Size ${esc(l.size)} · Qty ${l.qty}${lineVersion(p, l)?.status === 'out_of_stock' ? ' · <b class="oos">Out of stock</b>' : ''}${extras ? '<br>' + extras : ''}</p>
         ${editable ? `<div style="display:flex;gap:14px;align-items:center;margin-top:6px"><div class="qty" style="transform:scale(.85);transform-origin:left"><button data-k="${l.key}" data-d="-1" aria-label="Less">−</button><span>${l.qty}</span><button data-k="${l.key}" data-d="1" aria-label="More">+</button></div><button class="link-btn" data-rm="${l.key}">Remove</button></div>` : ''}</div>
         <b>${money(unitPrice(l) * l.qty)}</b></div>`;
     }).join('');
@@ -398,7 +417,7 @@
       if (missing.length) { err.textContent = 'Please fill in every required field.'; form.elements[missing[0]].focus(); return; }
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) { err.textContent = 'Enter a valid email address.'; form.email.focus(); return; }
       const btn = document.getElementById('coBtn'); btn.disabled = true; btn.textContent = 'Placing order…'; err.textContent = '';
-      const cart = cartLines().map(l => ({ product_id: l.product_id, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
+      const cart = cartLines().map(l => ({ product_id: l.product_id, version: lineVersion(byId(l.product_id), l)?.key || l.version || null, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
       const { data, error } = await sb.rpc('place_order', { customer: v, cart });
       if (error) { err.textContent = error.message || 'Something went wrong. Please try again.'; btn.disabled = false; btn.textContent = `Place order · ${money(cartTotal())}`; return; }
       setCart([]);
@@ -415,7 +434,7 @@
     const handle = String(s.paypal_handle || '').replace(/^@/, '').replace(/^https?:\/\/(www\.)?paypal\.me\//i, '').replace(/\/.*$/, '');
     const payUrl = `https://www.paypal.me/${encodeURIComponent(handle)}/${Number(data.total).toFixed(2)}USD`;
     const statusLabel = { awaiting_payment: 'Awaiting payment', paid: 'Paid · preparing', shipped: 'Shipped', completed: 'Delivered', cancelled: 'Cancelled' }[data.status] || data.status;
-    const items = data.items.map(i => `<div class="kv"><span>${esc(i.name)} × ${i.qty} (${esc(i.size)})${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · “' + esc(i.personalization) + '”' : ''}</span><b>${money(i.unit_price * i.qty)}</b></div>`).join('');
+    const items = data.items.map(i => `<div class="kv"><span>${esc(i.name)}${i.version ? ` · ${i.version === 'player' ? 'Player' : 'Fan'} version` : ''} × ${i.qty} (${esc(i.size)})${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · “' + esc(i.personalization) + '”' : ''}</span><b>${money(i.unit_price * i.qty)}</b></div>`).join('');
     app.innerHTML = `<div class="wrap" style="max-width:680px"><div class="page-title"><h1>${data.status === 'awaiting_payment' ? 'Almost done' : 'Your order'}</h1></div>
       <div class="box" style="margin:16px 0 40px">
         ${data.status === 'awaiting_payment' ? `<div class="hint">Send this amount on PayPal</div><div class="pay-amount">${money(data.total)}</div>

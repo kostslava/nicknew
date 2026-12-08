@@ -6,6 +6,7 @@ Static storefront + admin on Vercel, data on Supabase (project `jersey-kingdom`,
 - `/admin` — store manager (Supabase Auth; only emails in the `admins` table can edit).
 - `supabase/schema.sql` — tables, row-level security, `place_order` / `get_order` functions, photo bucket.
 - `supabase/reviews.sql` — product reviews (admins add them in /admin → Edit product → Reviews; shoppers see published ones).
+- `supabase/versions.sql` — fan and player versions: each product has its own price and stock status per version, and `place_order` charges the version picked.
 - Support email (`jerseykingdomsoccer@gmail.com`) is set in `shared.js` as `SUPPORT_EMAIL`.
 
 Deploy: pushes to `main` deploy automatically on Vercel (no build step).

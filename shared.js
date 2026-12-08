@@ -46,9 +46,31 @@
     ['home', 'Home'], ['away', 'Away'], ['third', 'Third'], ['retro', 'Retro'], ['training', 'Training'], ['custom', 'Custom']
   ];
   const FITS = [['fan', 'Fan fit'], ['player', 'Player fit']];
+  // Fan and player versions: each product sells one or both, each with its own price and stock.
+  const VERSIONS = [
+    { key: 'fan', label: 'Fan version', note: 'Relaxed fit, like the shirts fans wear. Take your usual size.' },
+    { key: 'player', label: 'Player version', note: 'Slim and stretchy, like the match shirt. Size up one.' }
+  ];
+  const VERSION_STATUSES = [['in_stock', 'In stock'], ['out_of_stock', 'Out of stock'], ['off', 'Not sold']];
+  // Every version with its status and price. Falls back to the old single fit + price for rows saved before versions existed.
+  function versionInfo(p) {
+    return VERSIONS.map(v => {
+      const status = p[v.key + '_status'] !== undefined ? p[v.key + '_status'] : ((p.fit || 'fan') === v.key ? 'in_stock' : 'off');
+      const raw = p[v.key + '_price'] !== undefined ? p[v.key + '_price'] : p.price;
+      const price = raw === null || raw === '' || raw === undefined ? null : Number(raw);
+      return { ...v, status, price };
+    });
+  }
+  const soldVersions = p => versionInfo(p).filter(v => v.status !== 'off' && v.price !== null && Number.isFinite(v.price));
+  function priceLabel(p) {
+    const prices = soldVersions(p).map(v => v.price);
+    if (!prices.length) return money(p.price);
+    const min = Math.min(...prices);
+    return new Set(prices).size > 1 ? `From ${money(min)}` : money(min);
+  }
 
   // Official support address, shown on the storefront and in the store manager.
   const SUPPORT_EMAIL = 'jerseykingdomsoccer@gmail.com';
 
-  window.JK = { sb, esc, money, shirtSVG, productVisual, toast, CATEGORIES, FITS, safeColor, SUPPORT_EMAIL };
+  window.JK = { sb, esc, money, shirtSVG, productVisual, toast, CATEGORIES, FITS, safeColor, SUPPORT_EMAIL, VERSIONS, VERSION_STATUSES, versionInfo, soldVersions, priceLabel };
 })();

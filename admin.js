@@ -1,7 +1,7 @@
 // Jersey Kingdom store manager. Every write goes to Supabase and is checked by row-level security:
 // only emails in the `admins` table can change products, orders or settings.
 (function () {
-  const { sb, esc, money, shirtSVG, toast, CATEGORIES, FITS, SUPPORT_EMAIL } = window.JK;
+  const { sb, esc, money, shirtSVG, toast, CATEGORIES, SUPPORT_EMAIL, VERSIONS, VERSION_STATUSES, versionInfo, priceLabel } = window.JK;
   const app = document.getElementById('app');
   const bar = document.getElementById('barRight');
   let session = null, isAdmin = false;
@@ -92,6 +92,11 @@
   }
   function thumb(p) { return `<div class="thumb">${p.images && p.images.length ? `<img src="${esc(p.images[0])}" alt="">` : shirtSVG(p, 60)}</div>`; }
   const catLabel = k => (CATEGORIES.find(c => c[0] === k) || [, k])[1];
+  function versionSummary(p) {
+    const sold = versionInfo(p).filter(v => v.status !== 'off');
+    if (!sold.length) return '<span class="warn">No version on sale</span>';
+    return sold.map(v => `${v.key === 'fan' ? 'Fan' : 'Player'} ${v.price !== null ? money(v.price) : '—'}${v.status === 'out_of_stock' ? ' <span class="oos">out of stock</span>' : ''}`).join(' · ');
+  }
   function productsView() {
     app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:6px"><h1>Products</h1><a class="btn accent" href="#products/new">+ Add product</a></div>
       <p class="hint" style="margin:0 0 14px">The store shows products in this order. Use the arrows to move them.</p>
@@ -99,8 +104,9 @@
         <div class="order-btns"><button type="button" class="mv" data-mv="${p.id}" data-d="-1" aria-label="Move ${esc(p.name)} up" ${i === 0 ? 'disabled' : ''}>▲</button><button type="button" class="mv" data-mv="${p.id}" data-d="1" aria-label="Move ${esc(p.name)} down" ${i === products.length - 1 ? 'disabled' : ''}>▼</button></div>
         <a class="prod-link" href="#products/${p.id}">${thumb(p)}
         <div><strong>${esc(p.name)}${p.active ? '' : '<span class="badge hidden">Hidden</span>'}${p.featured ? '<span class="badge feat">Featured</span>' : ''}</strong>
-        <small>${[p.subtitle, catLabel(p.category), p.fit === 'player' ? 'Player fit' : 'Fan fit'].filter(Boolean).map(esc).join(' · ')}</small>
-        <small>${money(p.price)} · ${(p.sizes || []).map(esc).join(' ') || 'no sizes'} · ${(p.images || []).length} photo${(p.images || []).length === 1 ? '' : 's'}${reviewLabel(p.id)}</small></div></a>
+        <small>${[p.subtitle, catLabel(p.category)].filter(Boolean).map(esc).join(' · ')}</small>
+        <small>${versionSummary(p)}</small>
+        <small>${(p.sizes || []).map(esc).join(' ') || 'no sizes'} · ${(p.images || []).length} photo${(p.images || []).length === 1 ? '' : 's'}${reviewLabel(p.id)}</small></div></a>
         <div class="row"><button class="btn small ghost" data-toggle="${p.id}">${p.active ? 'Hide' : 'Show'}</button><a class="btn small" href="#products/${p.id}">Edit</a></div>
       </div>`).join('') : '<div class="panel muted">No products yet. Add your first one.</div>'}</div>`;
     app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
@@ -194,6 +200,7 @@
     if (id && !existing) { location.hash = '#products'; return; }
     const p = existing ? { ...existing, images: [...(existing.images || [])], sizes: [...(existing.sizes || [])] } : {
       id: uuid(), name: '', subtitle: '', category: 'home', fit: 'fan', price: 65, description: '', images: [],
+      fan_status: 'in_stock', fan_price: 65, player_status: 'off', player_price: null,
       sizes: ['S', 'M', 'L', 'XL', 'XXL'], color: '#1F4FA3', accent: '#FFFFFF', active: true, featured: false
     };
     const seg = (name, list, v) => `<div class="seg" role="radiogroup">${list.map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}" ${k === v ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
@@ -235,11 +242,18 @@
             <label class="switch"><input type="checkbox" id="f_active" ${p.active ? 'checked' : ''}><span class="track"></span><span><b>Visible</b><small>Shoppers can see and buy it</small></span></label>
             <label class="switch"><input type="checkbox" id="f_featured" ${p.featured ? 'checked' : ''}><span class="track"></span><span><b>Featured</b><small>Shown on the homepage</small></span></label>
           </section>
+          <section class="panel" id="versionsPanel">
+            <h2>Versions and prices</h2>
+            <p class="hint sub">Sell the fan version, the player version, or both. Out of stock still shows, but can't be bought.</p>
+            ${versionInfo(p).map(v => `<div class="ver" data-ver="${v.key}">
+              <div class="ver-head"><b>${v.label}</b><small>${v.key === 'fan' ? 'Relaxed fit' : 'Slim, stretchy fit'}</small></div>
+              ${seg('st_' + v.key, VERSION_STATUSES, v.status)}
+              <div class="field ver-price"><label for="f_${v.key}_price">Price</label><div class="money"><span>$</span><input id="f_${v.key}_price" type="number" inputmode="decimal" min="0" step="0.01" value="${v.price !== null ? v.price : ''}" placeholder="0.00"><span class="cur">USD</span></div></div>
+            </div>`).join('')}
+          </section>
           <section class="panel">
-            <h2>Price and type</h2>
-            <div class="field"><label for="f_price">Price</label><div class="money"><span>$</span><input id="f_price" type="number" inputmode="decimal" min="0" step="0.01" value="${Number(p.price)}"><span class="cur">USD</span></div></div>
-            <div class="field"><span class="lbl">Collection</span>${seg('cat', CATEGORIES, p.category)}</div>
-            <div class="field"><span class="lbl">Fit</span>${seg('fit', FITS, p.fit)}</div>
+            <h2>Collection</h2>
+            ${seg('cat', CATEGORIES, p.category)}
           </section>
           <section class="panel" id="phPanel">
             <h2>Placeholder shirt</h2>
@@ -272,10 +286,20 @@
     });
     let uploading = 0, dragFrom = null;
 
+    const numOrNull = id => { const raw = $(id).value.trim(); return raw === '' ? null : Number(raw); };
+    // Versions: status + price for each, plus the derived lowest price and legacy fit for older code paths.
+    function versionFields() {
+      const f = {};
+      VERSIONS.forEach(v => { f[v.key + '_status'] = form.querySelector(`[name=st_${v.key}]:checked`).value; f[v.key + '_price'] = numOrNull(`f_${v.key}_price`); });
+      const sold = VERSIONS.filter(v => f[v.key + '_status'] !== 'off' && Number.isFinite(f[v.key + '_price']));
+      f.price = sold.length ? Math.min(...sold.map(v => f[v.key + '_price'])) : NaN;
+      f.fit = f.fan_status !== 'off' ? 'fan' : 'player';
+      return f;
+    }
     const collect = () => ({
       name: $('f_name').value.trim(), subtitle: $('f_subtitle').value.trim(), description: $('f_description').value.trim(),
-      price: $('f_price').value === '' ? NaN : Number($('f_price').value),
-      category: form.querySelector('[name=cat]:checked').value, fit: form.querySelector('[name=fit]:checked').value,
+      ...versionFields(),
+      category: form.querySelector('[name=cat]:checked').value,
       sizes: sortSizes([...picked, ...other.get()]), images: [...p.images],
       color: $('f_color').value, accent: $('f_accent').value, active: $('f_active').checked, featured: $('f_featured').checked
     });
@@ -286,8 +310,8 @@
     function drawPreview() {
       const d = collect();
       $('preview').innerHTML = `<div class="pv-img">${d.images.length ? `<img src="${esc(d.images[0])}" alt="">` : shirtSVG(d, 130)}${d.active ? '' : '<span class="badge hidden">Hidden</span>'}</div>
-        <div class="pv-body"><small>${esc([d.subtitle, d.fit === 'player' ? 'Player fit' : ''].filter(Boolean).join(' · ')) || '&nbsp;'}</small>
-        <strong>${esc(d.name) || '<span class="muted">Product name</span>'}</strong><span>${Number.isFinite(d.price) ? money(d.price) : '—'}</span></div>`;
+        <div class="pv-body"><small>${esc(d.subtitle) || '&nbsp;'}</small>
+        <strong>${esc(d.name) || '<span class="muted">Product name</span>'}</strong><span>${Number.isFinite(d.price) ? priceLabel(d) : '—'}</span></div>`;
     }
     function changed() {
       drawPreview();
@@ -295,6 +319,11 @@
       $('dirty').textContent = isDirty() ? 'Unsaved changes' : '';
       $('phNote').textContent = p.images.length ? 'Not shown: this product has photos.' : 'Drawn in the store until you add photos.';
       $('phPanel').classList.toggle('dim', p.images.length > 0);
+      $('versionsPanel').classList.remove('invalid');
+      form.querySelectorAll('.ver').forEach(el => {
+        const off = form.querySelector(`[name=st_${el.dataset.ver}]:checked`).value === 'off';
+        el.classList.toggle('off', off);
+      });
     }
     function drawSizes() {
       $('sizeRows').innerHTML = sizeRows();
@@ -378,9 +407,15 @@
       if (uploading) return fail('Wait for the photos to finish uploading.');
       const d = collect();
       if (!d.name) return fail('Give the product a name.', $('f_name').closest('.field'));
-      if (!Number.isFinite(d.price) || d.price < 0) return fail('Enter a price of 0 or more.', $('f_price').closest('.field'));
+      const selling = VERSIONS.filter(v => d[v.key + '_status'] !== 'off');
+      if (!selling.length) return fail('Sell at least one version (fan or player). To take the product down, switch off Visible instead.', $('versionsPanel'));
+      for (const v of selling) {
+        const pr = d[v.key + '_price'];
+        if (!Number.isFinite(pr) || pr < 0) return fail(`Enter a price for the ${v.label.toLowerCase()}.`, $(`f_${v.key}_price`).closest('.field'));
+      }
       if (!d.sizes.length) return fail('Pick at least one size.', $('sizesPanel'));
       const row = { ...d, updated_at: new Date().toISOString() };
+      VERSIONS.forEach(v => { if (!Number.isFinite(row[v.key + '_price']) || row[v.key + '_price'] < 0) row[v.key + '_price'] = null; });
       const btn = $('save'); btn.disabled = true; btn.textContent = 'Saving…';
       let res;
       if (existing) res = await sb.from('products').update(row).eq('id', p.id).select().single();
@@ -558,7 +593,7 @@
       <span class="hint">${new Date(o.created_at).toLocaleString()}</span></div>
       <div class="hint" style="margin-top:6px">${esc(o.customer_name)} · <a href="mailto:${esc(o.email)}">${esc(o.email)}</a>${o.phone ? ' · ' + esc(o.phone) : ''}</div>
       <div class="hint">Ship to: ${esc([a.street, a.city, a.region, a.postal, a.country].filter(Boolean).join(', '))}</div>
-      <ul>${(o.items || []).map(i => `<li>${esc(i.name)} — size ${esc(i.size)} × ${i.qty}${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · print “' + esc(i.personalization) + '”' : ''} · ${money(i.unit_price * i.qty)}</li>`).join('')}</ul>
+      <ul>${(o.items || []).map(i => `<li>${esc(i.name)}${i.version ? ` (${i.version === 'player' ? 'Player' : 'Fan'} version)` : ''} — size ${esc(i.size)} × ${i.qty}${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · print “' + esc(i.personalization) + '”' : ''} · ${money(i.unit_price * i.qty)}</li>`).join('')}</ul>
       ${o.note ? `<div class="hint">Customer note: ${esc(o.note)}</div>` : ''}
       <div class="order-edit">
         <div class="field"><label for="s_${o.id}">Status</label><select id="s_${o.id}">${STATUSES.map(([k, l]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`).join('')}</select></div>

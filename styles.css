@@ -205,3 +205,15 @@ dialog.zoom{border:0;padding:0;background:transparent;max-width:92vw;max-height:
 dialog.zoom::backdrop{background:rgba(8,30,18,.85)}
 dialog.zoom img{max-width:92vw;max-height:88vh;border-radius:14px;display:block;object-fit:contain}
 dialog.zoom button{position:absolute;top:-14px;right:-14px;width:40px;height:40px;border-radius:50%;border:0;background:#FFD23F;color:#0E4D2E;font-weight:800;cursor:pointer}
+
+/* fan / player version picker */
+.versions{display:grid;grid-template-columns:1fr;gap:8px}
+@media(min-width:520px){.versions{grid-template-columns:1fr 1fr}}
+.version{display:flex;flex-direction:column;gap:4px;text-align:left;padding:12px 14px;border:1.5px solid #9fb5a7;border-radius:16px;background:#fff;color:#0E4D2E;cursor:pointer;font:inherit}
+.version:hover:not([disabled]){border-color:#0E4D2E}
+.version.on{border-color:#0E4D2E;box-shadow:inset 0 0 0 1.5px #0E4D2E;background:#F1F7F2}
+.version[disabled]{opacity:.5;cursor:not-allowed;background:#F3F3F0}
+.version .v-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.version .v-top span{font-weight:800}
+.version small{font-size:13px;opacity:.75;line-height:1.35}
+.oos{color:#9E1C14}
