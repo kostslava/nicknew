@@ -218,3 +218,44 @@ dialog.zoom button{position:absolute;top:-14px;right:-14px;width:40px;height:40p
 .version .v-top span{font-weight:800}
 .version small{font-size:13px;opacity:.75;line-height:1.35}
 .oos{color:#9E1C14}
+
+/* patch picker */
+.patch-pick{display:flex;gap:6px;height:54px;padding:4px;border:1.5px solid #b8c7bd;border-radius:999px;background:#fff;overflow:hidden}
+.patch-pick button{font:inherit;color:#0E4D2E;border:0;cursor:pointer;border-radius:999px;display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;overflow:hidden;min-width:0;padding:0;
+  transition:flex-grow .38s cubic-bezier(.3,.8,.3,1),max-width .38s cubic-bezier(.3,.8,.3,1),opacity .25s,background-color .2s,color .2s,padding .38s cubic-bezier(.3,.8,.3,1),transform .14s}
+.pp-none{flex:1 1 0;max-width:100%;background:transparent;justify-content:space-between!important;padding:0 18px!important;font-weight:600}
+.pp-none small{font-size:13px;opacity:.6;font-weight:600}
+.pp-x{flex:0 0 auto;width:46px;max-width:0;opacity:0;background:#F1F5F1;font-weight:800;font-size:14px}
+.pp-opt{flex:0 1 0;max-width:0;opacity:0;background:#F1F5F1;font-weight:700}
+.pp-opt i{font-style:normal;font-weight:800;max-width:0;opacity:0;transition:max-width .3s,opacity .3s}
+/* open: ✕ + every option share the bar */
+.patch-pick[data-state=open] .pp-none,.patch-pick[data-state=picked] .pp-none{flex-grow:0;max-width:0;opacity:0;padding:0!important}
+.patch-pick[data-state=open] .pp-x,.patch-pick[data-state=picked] .pp-x{max-width:46px;opacity:1}
+.patch-pick[data-state=open] .pp-opt{flex-grow:1;max-width:100%;opacity:1;padding:0 12px}
+.patch-pick[data-state=open] .pp-opt:hover{background:#E3EDE5}
+/* picked: the chosen option fills the bar */
+.patch-pick[data-state=picked] .pp-opt{flex-grow:0;max-width:0;opacity:0}
+.patch-pick[data-state=picked] .pp-opt.on{flex-grow:1;max-width:100%;opacity:1;background:#0E4D2E;color:#fff;padding:0 16px}
+.patch-pick[data-state=picked] .pp-opt.on i{max-width:20px;opacity:1;color:#FFD23F}
+.patch-pick button:focus-visible{outline:3px solid #FFD23F;outline-offset:-3px}
+
+/* ---------- motion: every tap gets feedback ---------- */
+@media (prefers-reduced-motion: no-preference){
+  .btn,.pill,.size,.version,.icon-btn,.thumb,.card,.link-btn,.qty button,.rating-line,.rev-pic,.g-nav,.logo,.ftr a,.patch-pick .pp-x,.patch-pick .pp-none{
+    transition:transform .16s cubic-bezier(.3,.7,.4,1.5),background-color .18s,border-color .18s,box-shadow .18s,color .18s,opacity .18s}
+  :is(.btn,.pill,.size,.version,.icon-btn,.thumb,.link-btn,.qty button,.rating-line,.rev-pic,.g-nav,.patch-pick button):active:not([disabled]){transform:scale(.94)}
+  .card:active{transform:scale(.98)}
+  .card:hover{transform:translateY(-3px);box-shadow:0 10px 24px rgba(14,77,46,.12)}
+  .btn:hover:not([disabled]){transform:translateY(-1px)}
+  .g-nav:active{transform:translateY(-50%) scale(.9)}
+  .pop{animation:pop .34s cubic-bezier(.3,.7,.4,1.5)}
+  @keyframes pop{0%{transform:scale(.9)}55%{transform:scale(1.07)}100%{transform:scale(1)}}
+  #app.page-in>*{animation:pageIn .38s cubic-bezier(.2,.7,.3,1) both}
+  @keyframes pageIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .count.bump{animation:bump .55s cubic-bezier(.3,.7,.4,1.6)}
+  @keyframes bump{0%{transform:scale(1)}35%{transform:scale(1.6)}100%{transform:scale(1)}}
+  .btn.added{animation:added .45s cubic-bezier(.3,.7,.4,1.5)}
+  @keyframes added{0%{transform:scale(.95)}50%{transform:scale(1.04)}100%{transform:scale(1)}}
+  .version.on,.size.on{transition:background-color .2s,box-shadow .2s,transform .16s}
+}
+.btn.added{background:#FFD23F!important;color:#0E4D2E!important;border-color:#FFD23F!important}

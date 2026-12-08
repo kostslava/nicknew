@@ -235,8 +235,13 @@
           <small>${esc(v.note)}</small></button>`).join('')}</div>
         <div class="opt-label"><span>Size</span><a href="${link('info/sizes')}" style="font-weight:600">Size guide</a></div>
         <div class="sizes" role="group" aria-label="Size">${(p.sizes || []).map(sz => `<button class="size" data-size="${esc(sz)}">${esc(sz)}</button>`).join('')}</div>
-        ${(s.patch_options || []).length ? `<div class="opt-label"><label for="patch">Patch</label><span class="hint">+${money(s.patch_price)}</span></div>
-        <div class="field"><select id="patch"><option value="">None</option>${s.patch_options.map(o => `<option>${esc(o)}</option>`).join('')}</select></div>` : ''}
+        ${(s.patch_options || []).length ? `<div class="opt-label"><span id="patchLbl">Patch</span><span class="hint">+${money(s.patch_price)}</span></div>
+        <div class="patch-pick" id="patchPick" data-state="none" role="group" aria-labelledby="patchLbl">
+          <button type="button" class="pp-x" aria-label="No patch" tabindex="-1">✕</button>
+          <button type="button" class="pp-none" aria-expanded="false"><span>No patch</span><small>Tap to add one</small></button>
+          ${s.patch_options.map(o => `<button type="button" class="pp-opt" data-v="${esc(o)}" tabindex="-1" aria-pressed="false"><span>${esc(o)}</span><i aria-hidden="true">✓</i></button>`).join('')}
+        </div>
+        <input type="hidden" id="patch" value="">` : ''}
         <div class="opt-label"><label for="perso">Name and number</label><span class="hint">+${money(s.personalization_price)}</span></div>
         <div class="field"><input id="perso" maxlength="24" placeholder="e.g. SMITH 9 (leave empty for none)"></div>
         <div class="opt-label"><span>Quantity</span></div>
@@ -311,6 +316,46 @@
     track.addEventListener('pointercancel', end);
     mark(0);
   }
+  // Patch picker: "No patch" bar → opens into ✕ + one button per patch → the picked one grows to fill the bar.
+  function bindPatchPick(onChange) {
+    const box = document.getElementById('patchPick'); if (!box) return;
+    const input = document.getElementById('patch');
+    const set = (state, value) => {
+      box.dataset.state = state;
+      input.value = value || '';
+      box.querySelector('.pp-none').setAttribute('aria-expanded', state === 'open');
+      box.querySelectorAll('.pp-opt').forEach(b => {
+        const on = state === 'picked' && b.dataset.v === value;
+        b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+        b.tabIndex = state === 'none' ? -1 : 0;
+      });
+      box.querySelector('.pp-x').tabIndex = state === 'none' ? -1 : 0;
+      box.querySelector('.pp-none').tabIndex = state === 'none' ? 0 : -1;
+      onChange();
+    };
+    box.querySelector('.pp-none').onclick = () => { set('open', ''); box.querySelector('.pp-opt').focus({ preventScroll: true }); };
+    box.querySelector('.pp-x').onclick = () => { set('none', ''); box.querySelector('.pp-none').focus({ preventScroll: true }); };
+    box.querySelectorAll('.pp-opt').forEach(b => b.onclick = () => {
+      // Tapping the chosen patch again opens the choices so you can switch.
+      if (box.dataset.state === 'picked' && b.classList.contains('on')) set('open', '');
+      else set('picked', b.dataset.v);
+    });
+  }
+  // Little bits of motion that confirm a tap landed.
+  function replay(el, cls) { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function celebrateAdd() {
+    const btn = document.getElementById('addBtn');
+    if (btn) {
+      const label = btn.textContent;
+      btn.classList.add('added'); btn.textContent = 'Added ✓';
+      clearTimeout(btn._t); btn._t = setTimeout(() => { btn.classList.remove('added'); btn.textContent = label; }, 1300);
+    }
+    replay(document.querySelector('.hdr .count'), 'bump');
+  }
+  document.addEventListener('click', e => {
+    const el = e.target.closest('.size, .version, .pill, .pp-opt, .thumb, .qty button');
+    if (el && !el.disabled) replay(el, 'pop');
+  });
   function bindProduct() {
     const p = byId(pdpState.id); if (!p) return;
     const imgs = p.images || [];
@@ -340,6 +385,7 @@
     });
     document.querySelectorAll('[data-qty]').forEach(b => b.onclick = () => { pdpState.qty = Math.max(1, Math.min(20, pdpState.qty + +b.dataset.qty)); refresh(); });
     ['patch', 'perso'].forEach(id => { const el = document.getElementById(id); if (el) el.oninput = refresh; });
+    bindPatchPick(refresh);
     document.getElementById('addBtn').onclick = () => {
       if (!pdpState.version) { document.getElementById('pdpErr').textContent = 'This shirt is out of stock.'; return; }
       if (!pdpState.size) { document.getElementById('pdpErr').textContent = 'Choose a size first.'; return; }
@@ -350,6 +396,7 @@
       if (same) same.qty = Math.min(20, same.qty + pdpState.qty);
       else cart.push({ key: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), product_id: p.id, version: pdpState.version, size: pdpState.size, qty: pdpState.qty, patch, personalization: perso });
       setCart(cart);
+      celebrateAdd();
       toast('Added to your cart');
     };
   }
@@ -486,6 +533,9 @@
     document.title = 'Jersey Kingdom · Football shirts';
     const { parts, params } = route();
     const [a, b] = parts;
+    // Fade the page in when you move to a different page (not when the same page redraws, e.g. cart quantity).
+    const pageKey = parts.join('/');
+    if (pageKey !== lastPage) { lastPage = pageKey; replay(app, 'page-in'); clearTimeout(app._fade); app._fade = setTimeout(() => app.classList.remove('page-in'), 450); }
     if (!a) { app.innerHTML = homePage(); }
     else if (a === 'shop') { app.innerHTML = shopPage(params); }
     else if (a === 'p') { app.innerHTML = productPage(decodeURIComponent(b || '')); bindProduct(); }
@@ -496,7 +546,7 @@
     else if (a === 'info') { app.innerHTML = infoPage(b); }
     else app.innerHTML = notFound();
   }
-  let lastHash = null;
+  let lastPage = null;
   window.addEventListener('hashchange', () => { render(); if (!location.hash.startsWith('#/order')) window.scrollTo(0, 0); });
   render();
   load().then(render);

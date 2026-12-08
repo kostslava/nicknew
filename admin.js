@@ -7,7 +7,7 @@
   let session = null, isAdmin = false;
   let products = [], orders = [], settings = null, requests = [], reviews = [];
   let orderFilter = 'open', requestFilter = 'pending';
-  let dirtyCheck = null, lastHash = location.hash; // set by the product editor while it has unsaved changes
+  let dirtyCheck = null, lastHash = location.hash, lastScreen = null; // set by the product editor while it has unsaved changes
 
   const STATUSES = [['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled']];
   const statusLabel = s => (STATUSES.find(x => x[0] === s) || [, s])[1];
@@ -84,6 +84,9 @@
     }
     dirtyCheck = null; lastHash = location.hash;
     const [view, id] = location.hash.replace(/^#/, '').split('/');
+    // Fade in only when moving to a different screen, not on every redraw.
+    const screen = view + (id ? '/edit' : '');
+    if (screen !== lastScreen) { lastScreen = screen; app.classList.remove('page-in'); void app.offsetWidth; app.classList.add('page-in'); clearTimeout(app._fade); app._fade = setTimeout(() => app.classList.remove('page-in'), 400); }
     if (view === 'orders') return ordersView();
     if (view === 'settings') return settingsView();
     if (view === 'requests') return requestsView();
