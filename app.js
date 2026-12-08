@@ -162,7 +162,9 @@
     document.title = `${p.name} · Jersey Kingdom`;
     return `<div class="wrap"><div class="pdp">
       <div>
-        <div class="gallery-main" id="gMain">${imgs.length ? `<img src="${esc(imgs[0])}" alt="${esc(p.name)}">` : productVisual(p, 300)}</div>
+        <div class="gallery-main" id="gMain">${imgs.length ? `<div class="g-track" id="gTrack" tabindex="0" aria-label="Product photos, use arrow keys or swipe">${imgs.map((src, i) => `<div class="g-slide"><img src="${esc(src)}" alt="${esc(p.name)}${imgs.length > 1 ? ` photo ${i + 1} of ${imgs.length}` : ''}" draggable="false" ${i ? 'loading="lazy"' : ''}></div>`).join('')}</div>
+          ${imgs.length > 1 ? `<button class="g-nav prev" type="button" data-step="-1" aria-label="Previous photo">‹</button><button class="g-nav next" type="button" data-step="1" aria-label="Next photo">›</button>
+          <div class="g-dots" aria-hidden="true">${imgs.map((_, i) => `<span class="${i === 0 ? 'on' : ''}"></span>`).join('')}</div>` : ''}` : productVisual(p, 300)}</div>
         ${imgs.length > 1 ? `<div class="thumbs">${imgs.map((src, i) => `<button class="thumb ${i === 0 ? 'on' : ''}" data-img="${i}" aria-label="Photo ${i + 1}"><img src="${esc(src)}" alt=""></button>`).join('')}</div>` : ''}
       </div>
       <div>
@@ -187,6 +189,68 @@
         </div>
       </div></div></div>`;
   }
+  // Photo gallery: native swipe on touch, click-and-drag with a mouse, arrows, dots, thumbnails and arrow keys.
+  function bindGallery(count) {
+    const track = document.getElementById('gTrack');
+    if (!track || count < 2) return;
+    const main = document.getElementById('gMain');
+    let current = 0, target = null, settle;
+    const width = () => track.clientWidth || 1;
+    // Smooth-scroll to a photo, then make sure we land on it even if the animation is cut short.
+    const go = i => {
+      target = current = Math.max(0, Math.min(count - 1, i));
+      mark(current);
+      track.scrollTo({ left: target * width(), behavior: 'smooth' });
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        if (Math.abs(track.scrollLeft - target * width()) > 2) track.scrollLeft = target * width();
+        target = null;
+      }, 650);
+    };
+    const mark = i => {
+      main.querySelectorAll('.g-dots span').forEach((d, k) => d.classList.toggle('on', k === i));
+      document.querySelectorAll('.thumb').forEach((t, k) => t.classList.toggle('on', k === i));
+      main.querySelector('.prev').disabled = i === 0;
+      main.querySelector('.next').disabled = i === count - 1;
+    };
+    track.addEventListener('scroll', () => {
+      if (target !== null) return; // mid-animation: keep the photo we're heading to
+      current = Math.round(track.scrollLeft / width());
+      mark(current);
+    }, { passive: true });
+    // Keep the current photo aligned when the screen rotates or the window resizes.
+    if (window.ResizeObserver) new ResizeObserver(() => { track.scrollLeft = current * width(); }).observe(track);
+    main.querySelectorAll('.g-nav').forEach(b => b.onclick = () => go(current + +b.dataset.step));
+    document.querySelectorAll('.thumb').forEach(b => b.onclick = () => go(+b.dataset.img));
+    track.onkeydown = e => {
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(current + 1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); go(current - 1); }
+    };
+    // Mouse drag. Touch already scrolls natively with snap points.
+    let drag = null;
+    track.addEventListener('pointerdown', e => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      drag = { x: e.clientX, left: track.scrollLeft, moved: false };
+      track.setPointerCapture(e.pointerId); track.classList.add('dragging');
+    });
+    track.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 3) drag.moved = true;
+      track.scrollLeft = drag.left - dx;
+    });
+    const end = e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      track.classList.remove('dragging');
+      const start = Math.round(drag.left / width());
+      drag = null;
+      go(Math.abs(dx) > width() * 0.15 ? start + (dx < 0 ? 1 : -1) : start);
+    };
+    track.addEventListener('pointerup', end);
+    track.addEventListener('pointercancel', end);
+    mark(0);
+  }
   function bindProduct() {
     const p = byId(pdpState.id); if (!p) return;
     const imgs = p.images || [];
@@ -199,10 +263,7 @@
       document.getElementById('addBtn').textContent = `Add to cart · ${money(priceNow())}`;
       document.getElementById('qtyV').textContent = pdpState.qty;
     };
-    document.querySelectorAll('.thumb').forEach(b => b.onclick = () => {
-      const i = +b.dataset.img; document.getElementById('gMain').innerHTML = `<img src="${esc(imgs[i])}" alt="${esc(p.name)}">`;
-      document.querySelectorAll('.thumb').forEach(x => x.classList.toggle('on', x === b));
-    });
+    bindGallery(imgs.length);
     document.querySelectorAll('.size').forEach(b => b.onclick = () => {
       pdpState.size = b.dataset.size;
       document.querySelectorAll('.size').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
