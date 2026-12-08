@@ -1,11 +1,11 @@
 // Jersey Kingdom store manager. Every write goes to Supabase and is checked by row-level security:
 // only emails in the `admins` table can change products, orders or settings.
 (function () {
-  const { sb, esc, money, shirtSVG, toast, CATEGORIES, FITS } = window.JK;
+  const { sb, esc, money, shirtSVG, toast, CATEGORIES, FITS, SUPPORT_EMAIL } = window.JK;
   const app = document.getElementById('app');
   const bar = document.getElementById('barRight');
   let session = null, isAdmin = false;
-  let products = [], orders = [], settings = null, requests = [];
+  let products = [], orders = [], settings = null, requests = [], reviews = [];
   let orderFilter = 'open', requestFilter = 'pending';
   let dirtyCheck = null, lastHash = location.hash; // set by the product editor while it has unsaved changes
 
@@ -34,7 +34,7 @@
     render();
   }
   function renderBar() {
-    bar.innerHTML = session ? `<span class="muted" style="color:#9a9a9a">${esc(session.user.email)}</span><a href="/" target="_blank" rel="noopener">View store ↗</a><button class="btn small ghost" id="signOut">Sign out</button>` : `<a href="/">View store ↗</a>`;
+    bar.innerHTML = session ? `<span class="who">${esc(session.user.email)}</span><a href="/" target="_blank" rel="noopener">View store ↗</a><button class="btn small" id="signOut">Sign out</button>` : `<a href="/">View store ↗</a>`;
     const so = document.getElementById('signOut'); if (so) so.onclick = () => sb.auth.signOut();
   }
   function loginView() {
@@ -59,15 +59,16 @@
 
   // ---------- data ----------
   async function loadAll() {
-    const [p, o, s, r] = await Promise.all([
+    const [p, o, s, r, rv] = await Promise.all([
       sb.from('products').select('*').order('sort').order('created_at', { ascending: false }),
       sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500),
       sb.from('settings').select('*').eq('id', 1).single(),
-      sb.from('change_requests').select('*').order('created_at', { ascending: false }).limit(500)
+      sb.from('change_requests').select('*').order('created_at', { ascending: false }).limit(500),
+      sb.from('reviews').select('*').order('review_date', { ascending: false }).limit(2000)
     ]);
-    const bad = p.error || o.error || s.error || r.error;
+    const bad = p.error || o.error || s.error || r.error || rv.error;
     if (bad) toast('Could not load everything: ' + bad.message);
-    products = p.data || []; orders = o.data || []; settings = s.data; requests = r.data || [];
+    products = p.data || []; orders = o.data || []; settings = s.data; requests = r.data || []; reviews = rv.data || [];
   }
 
   // ---------- views ----------
@@ -92,14 +93,14 @@
   function thumb(p) { return `<div class="thumb">${p.images && p.images.length ? `<img src="${esc(p.images[0])}" alt="">` : shirtSVG(p, 60)}</div>`; }
   const catLabel = k => (CATEGORIES.find(c => c[0] === k) || [, k])[1];
   function productsView() {
-    app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:6px"><h1>Products</h1><a class="btn" href="#products/new">+ Add product</a></div>
+    app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:6px"><h1>Products</h1><a class="btn accent" href="#products/new">+ Add product</a></div>
       <p class="hint" style="margin:0 0 14px">The store shows products in this order. Use the arrows to move them.</p>
       <div class="list">${products.length ? products.map((p, i) => `<div class="prod ${p.active ? '' : 'off'}">
         <div class="order-btns"><button type="button" class="mv" data-mv="${p.id}" data-d="-1" aria-label="Move ${esc(p.name)} up" ${i === 0 ? 'disabled' : ''}>▲</button><button type="button" class="mv" data-mv="${p.id}" data-d="1" aria-label="Move ${esc(p.name)} down" ${i === products.length - 1 ? 'disabled' : ''}>▼</button></div>
         <a class="prod-link" href="#products/${p.id}">${thumb(p)}
         <div><strong>${esc(p.name)}${p.active ? '' : '<span class="badge hidden">Hidden</span>'}${p.featured ? '<span class="badge feat">Featured</span>' : ''}</strong>
         <small>${[p.subtitle, catLabel(p.category), p.fit === 'player' ? 'Player fit' : 'Fan fit'].filter(Boolean).map(esc).join(' · ')}</small>
-        <small>${money(p.price)} · ${(p.sizes || []).map(esc).join(' ') || 'no sizes'} · ${(p.images || []).length} photo${(p.images || []).length === 1 ? '' : 's'}</small></div></a>
+        <small>${money(p.price)} · ${(p.sizes || []).map(esc).join(' ') || 'no sizes'} · ${(p.images || []).length} photo${(p.images || []).length === 1 ? '' : 's'}${reviewLabel(p.id)}</small></div></a>
         <div class="row"><button class="btn small ghost" data-toggle="${p.id}">${p.active ? 'Hide' : 'Show'}</button><a class="btn small" href="#products/${p.id}">Edit</a></div>
       </div>`).join('') : '<div class="panel muted">No products yet. Add your first one.</div>'}</div>`;
     app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
@@ -220,6 +221,11 @@
             <p class="hint sub">Tap the sizes this shirt comes in.</p>
             <div id="sizeRows">${sizeRows()}</div>
             <div class="size-row"><span class="size-lbl">Other</span><div id="f_other" class="grow"></div></div>
+          </section>
+          <section class="panel" id="reviewsPanel">
+            <div class="spread"><h2>Reviews</h2>${existing ? '<button type="button" class="btn small" id="addReview">+ Add review</button>' : ''}</div>
+            <p class="hint sub" id="reviewSummary"></p>
+            <div id="reviewList" class="rv-list"></div>
           </section>
         </div>
         <aside class="ed-side">
@@ -357,7 +363,7 @@
       }
     }
 
-    drawPhotos(); drawSizes(); changed();
+    drawPhotos(); drawSizes(); changed(); bindReviews(p, existing);
     form.addEventListener('input', e => { e.target.closest('.field')?.classList.remove('invalid'); changed(); });
     form.addEventListener('change', changed);
     if (!existing) $('f_name').focus();
@@ -400,6 +406,139 @@
       dirtyCheck = null;
       toast('Product deleted'); location.hash = '#products';
     };
+  }
+
+  // ---------- reviews (added by hand from customer emails, saved straight away) ----------
+  const starText = n => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+  const reviewsOf = pid => reviews.filter(r => r.product_id === pid);
+  const avgRating = list => list.length ? list.reduce((n, r) => n + r.rating, 0) / list.length : 0;
+  const today = () => new Date().toISOString().slice(0, 10);
+  function reviewLabel(pid) {
+    const shown = reviewsOf(pid).filter(r => r.published);
+    return shown.length ? ` · <span class="stars">★</span> ${avgRating(shown).toFixed(1)} (${shown.length} review${shown.length === 1 ? '' : 's'})` : '';
+  }
+
+  function bindReviews(p, existing) {
+    const listEl = document.getElementById('reviewList');
+    const addBtn = document.getElementById('addReview');
+    function draw() {
+      const list = reviewsOf(p.id).sort((a, b) => (b.review_date || '').localeCompare(a.review_date || ''));
+      const shown = list.filter(r => r.published);
+      document.getElementById('reviewSummary').innerHTML = list.length
+        ? `<span class="stars">${starText(Math.round(avgRating(shown)))}</span> <b>${shown.length ? avgRating(shown).toFixed(1) : '–'}</b> · ${shown.length} on the site${list.length > shown.length ? ` · ${list.length - shown.length} hidden` : ''}`
+        : '';
+      if (!existing) { listEl.innerHTML = '<div class="empty-note">Create the product first, then you can add reviews to it.</div>'; return; }
+      listEl.innerHTML = list.length ? list.map(r => `<article class="rv ${r.published ? '' : 'off'}">
+          <div class="rv-top"><span class="stars" aria-label="${r.rating} out of 5 stars">${starText(r.rating)}</span>
+            ${r.published ? '' : '<span class="badge hidden">Hidden</span>'}${r.verified ? '<span class="badge ok">Verified buyer</span>' : ''}</div>
+          <div class="rv-who"><b>${esc(r.author_name)}</b>${r.location ? ' · ' + esc(r.location) : ''} · ${esc(fmtDate(r.review_date))}${r.size ? ' · size ' + esc(r.size) : ''}</div>
+          ${r.title ? `<div class="rv-title">${esc(r.title)}</div>` : ''}
+          ${r.body ? `<p class="rv-body">${esc(r.body)}</p>` : ''}
+          ${(r.images || []).length ? `<div class="rv-pics">${r.images.map(src => `<img src="${esc(src)}" alt="">`).join('')}</div>` : ''}
+          <div class="rv-actions"><button type="button" class="btn small ghost" data-rv-edit="${r.id}">Edit</button><button type="button" class="btn small danger" data-rv-del="${r.id}">Delete</button></div>
+        </article>`).join('')
+        : '<div class="empty-note">No reviews yet. When a customer emails you a review, add it here.</div>';
+      listEl.querySelectorAll('[data-rv-edit]').forEach(b => b.onclick = () => reviewDialog(p, reviews.find(r => r.id === b.dataset.rvEdit), draw));
+      listEl.querySelectorAll('[data-rv-del]').forEach(b => b.onclick = async () => {
+        const r = reviews.find(x => x.id === b.dataset.rvDel);
+        if (!confirm(`Delete the review from ${r.author_name}? This can't be undone. To keep it but take it off the site, edit it and switch off "Show on the site".`)) return;
+        b.disabled = true;
+        const { error } = await sb.from('reviews').delete().eq('id', r.id);
+        if (error) { toast(error.message); b.disabled = false; return; }
+        reviews = reviews.filter(x => x.id !== r.id); toast('Review deleted'); draw();
+      });
+    }
+    if (addBtn) addBtn.onclick = () => reviewDialog(p, null, draw);
+    draw();
+  }
+  function fmtDate(d) {
+    if (!d) return '';
+    const dt = new Date(d + 'T12:00:00');
+    return isNaN(dt) ? d : dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function reviewDialog(p, existing, done) {
+    const r = existing ? { ...existing, images: [...(existing.images || [])] }
+      : { author_name: '', location: '', rating: 5, title: '', body: '', images: [], size: '', verified: true, published: true, review_date: today() };
+    const dlg = document.createElement('dialog');
+    dlg.className = 'modal';
+    const sizes = [...new Set([...(p.sizes || []), ...(r.size ? [r.size] : [])])];
+    dlg.innerHTML = `<form method="dialog" id="rvf" class="modal-in" novalidate>
+      <div class="modal-head"><h2>${existing ? 'Edit review' : 'Add a review'}</h2><button type="button" class="x" data-close aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <div class="field"><span class="lbl">Rating</span>
+          <div class="star-pick" role="radiogroup" aria-label="Rating">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="rating" value="${n}" ${n === r.rating ? 'checked' : ''}><span aria-label="${n} star${n > 1 ? 's' : ''}">★</span></label>`).join('')}<span class="hint" id="rvStarLbl"></span></div>
+        </div>
+        <div class="two">
+          <div class="field"><label for="rv_name">Customer name</label><input id="rv_name" maxlength="60" value="${esc(r.author_name)}" placeholder="e.g. Marco R."></div>
+          <div class="field"><label for="rv_loc">Location <span class="hint">optional</span></label><input id="rv_loc" maxlength="60" value="${esc(r.location)}" placeholder="e.g. Toronto, ON"></div>
+        </div>
+        <div class="field"><label for="rv_title">Headline <span class="hint">optional</span></label><input id="rv_title" maxlength="100" value="${esc(r.title)}" placeholder="e.g. Quality is unreal for the price"></div>
+        <div class="field"><label for="rv_body">Review</label><textarea id="rv_body" rows="5" maxlength="2000" placeholder="Paste what the customer wrote">${esc(r.body)}</textarea></div>
+        <div class="two">
+          <div class="field"><label for="rv_size">Size they bought <span class="hint">optional</span></label><select id="rv_size"><option value="">Not given</option>${sizes.map(s => `<option ${s === r.size ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+          <div class="field"><label for="rv_date">Date</label><input id="rv_date" type="date" value="${esc(r.review_date)}" max="${today()}"></div>
+        </div>
+        <div class="field"><span class="lbl">Customer photos <span class="hint">· up to 4</span></span><div class="rv-photos" id="rvPhotos"></div><input type="file" id="rv_files" accept="image/*" multiple hidden></div>
+        <label class="switch"><input type="checkbox" id="rv_verified" ${r.verified ? 'checked' : ''}><span class="track"></span><span><b>Verified buyer</b><small>They ordered from the store</small></span></label>
+        <label class="switch"><input type="checkbox" id="rv_pub" ${r.published ? 'checked' : ''}><span class="track"></span><span><b>Show on the site</b><small>Switch off to keep it here but hide it from shoppers</small></span></label>
+      </div>
+      <div class="modal-foot"><p class="err" id="rverr" role="alert"></p><button type="button" class="btn ghost" data-close>Cancel</button><button type="submit" class="btn" id="rvSave">${existing ? 'Save review' : 'Add review'}</button></div>
+    </form>`;
+    document.body.appendChild(dlg);
+    const $ = id => dlg.querySelector('#' + id);
+    let uploading = 0;
+    const LABELS = ['', 'Terrible', 'Poor', 'Okay', 'Good', 'Excellent'];
+    const starLbl = () => { $('rvStarLbl').textContent = LABELS[+dlg.querySelector('[name=rating]:checked').value]; };
+    dlg.querySelectorAll('[name=rating]').forEach(i => i.onchange = starLbl); starLbl();
+    function drawPics() {
+      $('rvPhotos').innerHTML = r.images.map((src, i) => `<div class="rv-ph"><img src="${esc(src)}" alt="Photo ${i + 1}"><button type="button" data-rm="${i}" aria-label="Remove photo ${i + 1}">✕</button></div>`).join('')
+        + Array.from({ length: uploading }, () => '<div class="rv-ph loading"><span class="spin"></span></div>').join('')
+        + (r.images.length + uploading < 4 ? '<button type="button" class="rv-add" id="rvAdd"><b>+</b>Add photo</button>' : '');
+      $('rvPhotos').querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { r.images.splice(+b.dataset.rm, 1); drawPics(); });
+      const add = $('rvAdd'); if (add) add.onclick = () => $('rv_files').click();
+    }
+    $('rv_files').onchange = async () => {
+      const list = Array.from($('rv_files').files || []).slice(0, 4 - r.images.length - uploading); $('rv_files').value = '';
+      uploading += list.length; drawPics();
+      for (const f of list) {
+        try {
+          const blob = await resizeImage(f, 1400);
+          const path = `${p.id}/reviews/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+          const { error } = await sb.storage.from('product-images').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+          if (error) throw error;
+          r.images.push(sb.storage.from('product-images').getPublicUrl(path).data.publicUrl);
+        } catch (e) { toast(e.message || 'Upload failed'); }
+        uploading--; drawPics();
+      }
+    };
+    drawPics();
+    const close = () => dlg.close();
+    dlg.querySelectorAll('[data-close]').forEach(b => b.onclick = close);
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.addEventListener('click', e => { if (e.target === dlg) close(); }); // click on the backdrop
+    $('rvf').onsubmit = async e => {
+      e.preventDefault();
+      const err = $('rverr'); err.textContent = '';
+      if (uploading) { err.textContent = 'Wait for the photos to finish uploading.'; return; }
+      const row = {
+        product_id: p.id, author_name: $('rv_name').value.trim(), location: $('rv_loc').value.trim(),
+        rating: +dlg.querySelector('[name=rating]:checked').value, title: $('rv_title').value.trim(), body: $('rv_body').value.trim(),
+        size: $('rv_size').value, review_date: $('rv_date').value || today(), images: r.images,
+        verified: $('rv_verified').checked, published: $('rv_pub').checked, updated_at: new Date().toISOString()
+      };
+      if (!row.author_name) { err.textContent = 'Add the customer’s name (first name and initial is fine).'; $('rv_name').focus(); return; }
+      if (!row.body && !row.title && !row.images.length) { err.textContent = 'Add the review text, a headline or a photo.'; $('rv_body').focus(); return; }
+      const btn = $('rvSave'); btn.disabled = true; btn.textContent = 'Saving…';
+      const res = existing ? await sb.from('reviews').update(row).eq('id', existing.id).select().single()
+        : await sb.from('reviews').insert(row).select().single();
+      if (res.error) { err.textContent = res.error.message; btn.disabled = false; btn.textContent = existing ? 'Save review' : 'Add review'; return; }
+      if (existing) Object.assign(existing, res.data); else reviews.unshift(res.data);
+      toast(existing ? 'Review saved' : (row.published ? 'Review added. It’s on the site now.' : 'Review added (hidden).'));
+      close(); done();
+    };
+    dlg.showModal();
+    (existing ? $('rv_body') : $('rv_name')).focus();
   }
 
   function ordersView() {
@@ -487,7 +626,7 @@
     app.innerHTML = tabs('settings') + `<h1 style="margin-bottom:14px">Settings</h1>
       <form id="sf" class="panel form">
         <div class="field"><label for="s_paypal">PayPal.Me username</label><input id="s_paypal" required value="${esc(s.paypal_handle)}"></div>
-        <div class="field"><label for="s_contact">Contact email (shown to customers)</label><input id="s_contact" type="email" value="${esc(s.contact_email)}"></div>
+        <div class="field"><span class="lbl">Support email (shown to customers)</span><div class="static">${esc(SUPPORT_EMAIL)}</div><span class="hint">Set in the site code (shared.js).</span></div>
         <div class="field full"><label for="s_instr">Payment instructions (shown after checkout)</label><textarea id="s_instr" required>${esc(s.payment_instructions)}</textarea></div>
         <div class="field full"><label>Patch options <span class="hint">· type one and press Enter</span></label><div id="s_patches"></div></div>
         <div class="field"><label for="s_patch_price">Patch price (USD)</label><input id="s_patch_price" type="number" min="0" step="0.01" value="${Number(s.patch_price)}"></div>
@@ -503,7 +642,7 @@
       const v = id => document.getElementById(id).value;
       const row = {
         paypal_handle: v('s_paypal').trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?paypal\.me\//i, '').replace(/\/.*$/, ''),
-        contact_email: v('s_contact').trim(), payment_instructions: v('s_instr').trim(),
+        payment_instructions: v('s_instr').trim(),
         patch_options: patches.get(),
         patch_price: Number(v('s_patch_price')), personalization_price: Number(v('s_pers_price')),
         delivery_estimate: v('s_delivery').trim(), return_days: parseInt(v('s_returns'), 10) || 0, updated_at: new Date().toISOString()
@@ -519,7 +658,7 @@
   window.addEventListener('beforeunload', e => { if (dirtyCheck && dirtyCheck()) { e.preventDefault(); e.returnValue = ''; } });
   document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-      const f = document.getElementById('pf') || document.getElementById('sf');
+      const f = document.querySelector('dialog[open] form') || document.getElementById('pf') || document.getElementById('sf');
       if (f) { e.preventDefault(); f.requestSubmit(); }
     }
   });

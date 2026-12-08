@@ -1,10 +1,11 @@
 // Jersey Kingdom storefront.
 (function () {
-  const { sb, esc, money, productVisual, toast, CATEGORIES } = window.JK;
+  const { sb, esc, money, productVisual, toast, CATEGORIES, SUPPORT_EMAIL } = window.JK;
   const CART_KEY = 'jk_cart_v2';
 
   let products = [];
   let settings = null;
+  let reviews = [];
   let loaded = false;
   let loadError = null;
 
@@ -19,6 +20,9 @@
       if (s.error) throw s.error;
       products = p.data || [];
       settings = s.data;
+      // Reviews are a bonus: if they fail to load, the shop still works.
+      const rv = await sb.from('reviews').select('id,product_id,author_name,location,rating,title,body,images,size,verified,review_date').eq('published', true).order('review_date', { ascending: false }).limit(2000);
+      reviews = rv.error ? [] : (rv.data || []);
     } catch (e) {
       loadError = e;
       console.error(e);
@@ -74,7 +78,7 @@
     const s = settings || {};
     const big = 'jersey<b>kingdom</b>';
     document.getElementById('footer').innerHTML = `<div class="ftr"><div class="wrap ftr-grid">
-      <div><div class="big">${big}</div><p class="hint" style="margin-top:10px">${s.contact_email ? 'Questions? <a href="mailto:' + esc(s.contact_email) + '">' + esc(s.contact_email) + '</a>' : ''}</p></div>
+      <div><div class="big">${big}</div><p class="hint" style="margin-top:10px">Questions? <a href="mailto:${esc(SUPPORT_EMAIL)}">${esc(SUPPORT_EMAIL)}</a></p></div>
       <nav aria-label="Help">
         <a href="${link('info/shipping')}">Shipping</a><a href="${link('info/returns')}">Returns</a>
         <a href="${link('info/sizes')}">Size guide</a><a href="${link('track')}">Track order</a>
@@ -97,6 +101,7 @@
       <div class="card-body">
         <div class="card-meta">${meta}</div>
         <div class="card-row"><span class="nm">${esc(p.name)}</span><span>${money(p.price)}</span></div>
+        ${reviewsOf(p.id).length ? `<div class="card-rating"><span class="stars" aria-hidden="true">★</span> ${avgOf(reviewsOf(p.id)).toFixed(1)} <span>(${reviewsOf(p.id).length})</span></div>` : ''}
       </div></a>`;
   }
   function pills(active, q) {
@@ -152,6 +157,50 @@
   }
 
   let pdpState = {};
+  // ---------- reviews ----------
+  const starText = n => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+  const reviewsOf = pid => reviews.filter(r => r.product_id === pid);
+  const avgOf = list => list.length ? list.reduce((n, r) => n + r.rating, 0) / list.length : 0;
+  function fmtDate(d) {
+    const dt = new Date((d || '') + 'T12:00:00');
+    return isNaN(dt) ? '' : dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+  function ratingLine(pid) {
+    const list = reviewsOf(pid); if (!list.length) return '';
+    const avg = avgOf(list);
+    return `<button type="button" class="rating-line" id="toReviews"><span class="stars" aria-hidden="true">${starText(Math.round(avg))}</span> ${avg.toFixed(1)} · ${list.length} review${list.length === 1 ? '' : 's'}</button>`;
+  }
+  function reviewsSection(pid) {
+    const list = reviewsOf(pid); if (!list.length) return '';
+    const avg = avgOf(list);
+    const dist = [5, 4, 3, 2, 1].map(n => [n, list.filter(r => r.rating === n).length]);
+    return `<section class="reviews" id="reviews" aria-labelledby="revH">
+      <div class="rev-summary">
+        <h2 id="revH">Reviews</h2>
+        <div class="rev-avg"><b>${avg.toFixed(1)}</b><div><span class="stars big" aria-label="${avg.toFixed(1)} out of 5">${starText(Math.round(avg))}</span><span class="hint">${list.length} review${list.length === 1 ? '' : 's'}</span></div></div>
+        <div class="rev-dist">${dist.map(([n, c]) => `<div><span>${n}★</span><i><em style="width:${Math.round(c / list.length * 100)}%"></em></i><span>${c}</span></div>`).join('')}</div>
+      </div>
+      <div class="rev-list">${list.map(r => `<article class="rev">
+        <div class="rev-head"><span class="stars" aria-label="${r.rating} out of 5 stars">${starText(r.rating)}</span><span class="hint">${esc(fmtDate(r.review_date))}</span></div>
+        ${r.title ? `<h3>${esc(r.title)}</h3>` : ''}
+        ${r.body ? `<p>${esc(r.body)}</p>` : ''}
+        ${(r.images || []).length ? `<div class="rev-pics">${r.images.map((src, i) => `<button type="button" class="rev-pic" data-zoom="${esc(src)}" aria-label="Open photo ${i + 1} from ${esc(r.author_name)}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+        <div class="rev-who"><b>${esc(r.author_name)}</b>${r.location ? ` · ${esc(r.location)}` : ''}${r.verified ? ' <span class="verified">✓ Verified buyer</span>' : ''}${r.size ? `<span class="hint"> · Size ${esc(r.size)}</span>` : ''}</div>
+      </article>`).join('')}</div>
+    </section>`;
+  }
+  function bindReviews() {
+    const to = document.getElementById('toReviews');
+    if (to) to.onclick = () => document.getElementById('reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
+      const d = document.createElement('dialog'); d.className = 'zoom';
+      d.innerHTML = `<img src="${esc(b.dataset.zoom)}" alt="Customer photo"><button type="button" aria-label="Close">✕</button>`;
+      document.body.appendChild(d);
+      d.addEventListener('close', () => d.remove());
+      d.onclick = () => d.close();
+      d.showModal();
+    });
+  }
   function productPage(slug) {
     const p = bySlug(slug);
     if (!p) return notFound();
@@ -170,6 +219,7 @@
       <div>
         <div class="card-meta" style="opacity:.7">${esc(p.subtitle)}${p.fit === 'player' ? ' · Player fit' : ' · Fan fit'}</div>
         <h1>${esc(p.name)}</h1>
+        ${ratingLine(p.id)}
         <div class="price-big" id="pdpPrice">${money(p.price)}</div>
         ${p.description ? `<p class="hint" style="font-size:15px;opacity:.85">${esc(p.description)}</p>` : ''}
         <div class="opt-label"><span>Size</span><a href="${link('info/sizes')}" style="font-weight:600">Size guide</a></div>
@@ -187,7 +237,7 @@
           <div><b>Shipping</b><span>Free · arrives in ${esc(s.delivery_estimate)}</span></div>
           <div><b>Returns</b><span>${s.return_days} days on unworn, non-custom shirts</span></div>
         </div>
-      </div></div></div>`;
+      </div></div>${reviewsSection(p.id)}</div>`;
   }
   // Photo gallery: native swipe on touch, click-and-drag with a mouse, arrows, dots, thumbnails and arrow keys.
   function bindGallery(count) {
@@ -264,6 +314,7 @@
       document.getElementById('qtyV').textContent = pdpState.qty;
     };
     bindGallery(imgs.length);
+    bindReviews();
     document.querySelectorAll('.size').forEach(b => b.onclick = () => {
       pdpState.size = b.dataset.size;
       document.querySelectorAll('.size').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
@@ -394,7 +445,7 @@
   }
   function infoPage(key) {
     const s = settings;
-    const contact = s.contact_email ? `<a href="mailto:${esc(s.contact_email)}">${esc(s.contact_email)}</a>` : 'the email on your order confirmation';
+    const contact = `<a href="mailto:${esc(SUPPORT_EMAIL)}">${esc(SUPPORT_EMAIL)}</a>`;
     const pages = {
       shipping: ['Shipping', `<p>Shipping is free on every order. Orders are made and shipped after payment is confirmed and usually arrive in <b>${esc(s.delivery_estimate)}</b>. You'll get a tracking number once your order ships.</p>`],
       returns: ['Returns', `<p>You can return unworn shirts with tags within <b>${s.return_days} days</b> of delivery. Shirts with a name, number or patch are printed to order and can't be returned unless they arrive damaged or wrong.</p><p>To start a return, email ${contact} with your order reference.</p>`],

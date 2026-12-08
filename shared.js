@@ -47,5 +47,8 @@
   ];
   const FITS = [['fan', 'Fan fit'], ['player', 'Player fit']];
 
-  window.JK = { sb, esc, money, shirtSVG, productVisual, toast, CATEGORIES, FITS, safeColor };
+  // Official support address, shown on the storefront and in the store manager.
+  const SUPPORT_EMAIL = 'jerseykingdomsoccer@gmail.com';
+
+  window.JK = { sb, esc, money, shirtSVG, productVisual, toast, CATEGORIES, FITS, safeColor, SUPPORT_EMAIL };
 })();
