@@ -263,7 +263,7 @@
       track.scrollTo({ left: target * width(), behavior: 'smooth' });
       clearTimeout(settle);
       settle = setTimeout(() => {
-        if (Math.abs(track.scrollLeft - target * width()) > 2) track.scrollLeft = target * width();
+        if (Math.abs(track.scrollLeft - target * width()) > 0.5) track.scrollLeft = target * width();
         target = null;
       }, 650);
     };
