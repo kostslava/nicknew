@@ -9,7 +9,7 @@
   let orderFilter = 'open', requestFilter = 'pending';
   let dirtyCheck = null, lastHash = location.hash, lastScreen = null; // set by the product editor while it has unsaved changes
 
-  const STATUSES = [['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled']];
+  const STATUSES = [['checkout', 'Unfinished checkout'], ['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled']];
   const statusLabel = s => (STATUSES.find(x => x[0] === s) || [, s])[1];
 
   // ---------- auth ----------
@@ -580,8 +580,9 @@
   }
 
   function ordersView() {
-    const filters = [['open', 'To do'], ['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled'], ['all', 'All']];
-    const list = orders.filter(o => orderFilter === 'all' ? true : orderFilter === 'open' ? (o.status === 'awaiting_payment' || o.status === 'paid') : o.status === orderFilter);
+    // "Unfinished" = someone pressed PayPal/Card but never paid. Kept out of every other list.
+    const filters = [['open', 'To do'], ['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled'], ['all', 'All'], ['checkout', 'Unfinished']];
+    const list = orders.filter(o => orderFilter === 'checkout' ? o.status === 'checkout' : o.status === 'checkout' ? false : orderFilter === 'all' ? true : orderFilter === 'open' ? (o.status === 'awaiting_payment' || o.status === 'paid') : o.status === orderFilter);
     app.innerHTML = tabs('orders') + `<div class="spread" style="margin-bottom:14px"><h1>Orders</h1><button class="btn ghost small" id="refresh">Refresh</button></div>
       <div class="filters">${filters.map(([k, l]) => `<button class="tab ${orderFilter === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
       <div class="list">${list.length ? list.map(orderCard).join('') : '<div class="panel muted">No orders here.</div>'}</div>`;
@@ -602,8 +603,9 @@
     return `<div class="order">
       <div class="order-head"><div><strong>${esc(o.ref)}</strong> · ${money(o.total)} <span class="st ${esc(o.status)}">${esc(statusLabel(o.status))}</span></div>
       <span class="hint">${new Date(o.created_at).toLocaleString()}</span></div>
+      ${o.status === 'checkout' && !o.email ? `<div class="hint" style="margin-top:6px">Customer opened PayPal but didn't pay, so there are no contact or shipping details. Nothing to do.</div>` : `
       <div class="hint" style="margin-top:6px">${esc(o.customer_name)} · <a href="mailto:${esc(o.email)}">${esc(o.email)}</a>${o.phone ? ' · ' + esc(o.phone) : ''}</div>
-      <div class="hint">Ship to: ${esc([a.street, a.city, a.region, a.postal, a.country].filter(Boolean).join(', '))}</div>
+      <div class="hint">Ship to: ${esc([a.street, a.city, a.region, a.postal, a.country].filter(Boolean).join(', ')) || '<b>No address</b>'}</div>`}
       <ul>${(o.items || []).map(i => `<li>${esc(i.name)}${i.version ? ` (${i.version === 'player' ? 'Player' : 'Fan'} version)` : ''} — size ${esc(i.size)} × ${i.qty}${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · print “' + esc(i.personalization) + '”' : ''} · ${money(i.unit_price * i.qty)}</li>`).join('')}</ul>
       ${o.note ? `<div class="hint">Customer note: ${esc(o.note)}</div>` : ''}
       ${paymentLine(o)}

@@ -2,8 +2,11 @@
 //
 // The browser never sees the PayPal secret. It asks this function to:
 //   config  → public client id + environment (so the site knows whether PayPal checkout is set up)
-//   create  → make a PayPal order for one of our orders, priced from the database
-//   capture → take the payment after the customer approves it, check the amount, mark our order paid
+//   start   → checkout page: save the cart as an unfinished order (priced from the database) and open a
+//             PayPal payment for it. PayPal collects the buyer's name, email and shipping address.
+//   create  → order page: open a PayPal payment for an existing unpaid order (ref + email)
+//   capture → take the payment after the customer approves it, check the amount, mark our order paid,
+//             and copy the buyer's name, email and shipping address from PayPal onto the order
 //
 // Secrets (Supabase dashboard → Edge Functions → Secrets):
 //   PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET             sandbox (test) keys
@@ -11,8 +14,8 @@
 //   PAYPAL_ENV (optional) "live" or "sandbox". If not set: live when live keys exist, otherwise sandbox.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
 //
-// Deployed with verify_jwt = false: the site uses a publishable key (not a JWT), and every action is
-// authorised by the order reference + email, with amounts always taken from our database and from PayPal.
+// Deployed with verify_jwt = false: the site uses a publishable key (not a JWT). Amounts always come from our
+// database and from PayPal; existing orders need reference + email; capture needs the buyer-approved PayPal id.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const BRAND = 'Jersey Kingdom';
@@ -82,6 +85,61 @@ async function findOrder(ref: unknown, email: unknown) {
 
 const money = (n: number | string) => Number(n).toFixed(2);
 
+type OurOrder = { id: string; ref: string; total: number | string; items: unknown };
+
+// Opens a PayPal payment for one of our orders. askAddress: let PayPal collect the shipping address.
+async function openPayment(order: OurOrder, askAddress: boolean) {
+  const count = (order.items as { qty: number }[]).reduce((n, i) => n + Number(i.qty || 0), 0);
+  const { ok, data } = await paypal('/v2/checkout/orders', {
+    method: 'POST',
+    body: JSON.stringify({
+      intent: 'CAPTURE',
+      purchase_units: [{
+        reference_id: order.ref,
+        invoice_id: order.ref,          // PayPal refuses a second payment for the same invoice
+        custom_id: order.id,
+        description: `${BRAND} order ${order.ref} (${count} ${count === 1 ? 'shirt' : 'shirts'})`,
+        soft_descriptor: DESCRIPTOR,
+        amount: { currency_code: 'USD', value: money(order.total) },
+      }],
+      application_context: {
+        brand_name: BRAND,              // what the customer sees on the PayPal page
+        shipping_preference: askAddress ? 'GET_FROM_FILE' : 'NO_SHIPPING',
+        user_action: 'PAY_NOW',
+      },
+    }),
+  });
+  if (!ok) { console.error('create failed', data); throw new Error('PayPal could not start the payment. Please try again.'); }
+  await db.from('orders').update({ paypal_order_id: data.id, updated_at: new Date().toISOString() }).eq('id', order.id);
+  return data.id as string;
+}
+
+const countryName = (code: string) => {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; }
+};
+
+// Buyer details from a captured PayPal order. Works for PayPal accounts and guest card checkout.
+// deno-lint-ignore no-explicit-any
+function buyer(data: any) {
+  const ship = data.purchase_units?.[0]?.shipping ?? {};
+  const a = ship.address ?? {};
+  const payer = data.payer ?? {};
+  const card = data.payment_source?.card ?? {};
+  const name = ship.name?.full_name || [payer.name?.given_name, payer.name?.surname].filter(Boolean).join(' ') || card.name || '';
+  return {
+    customer_name: String(name).slice(0, 100),
+    email: String(payer.email_address ?? data.payment_source?.paypal?.email_address ?? '').trim().toLowerCase().slice(0, 200),
+    phone: String(payer.phone?.phone_number?.national_number ?? '').slice(0, 40),
+    address: {
+      street: [a.address_line_1, a.address_line_2].filter(Boolean).join(', ').slice(0, 200),
+      city: String(a.admin_area_2 ?? '').slice(0, 100),
+      region: String(a.admin_area_1 ?? '').slice(0, 100),
+      postal: String(a.postal_code ?? '').slice(0, 20),
+      country: a.country_code ? countryName(a.country_code) : '',
+    },
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return fail('Use POST', 405);
@@ -98,41 +156,31 @@ Deno.serve(async (req) => {
   if (!CLIENT_ID || !SECRET) return fail('PayPal checkout is not set up yet.', 503);
 
   try {
+    if (body.action === 'start') {
+      // Checkout page: no form, PayPal collects the customer's details.
+      const cart = Array.isArray(body.cart) ? body.cart : [];
+      const { data: order, error } = await db.rpc('start_checkout', { cart, note: String(body.note ?? '') });
+      if (error) return fail(error.message || 'Could not start checkout.', 400); // e.g. out of stock, size gone
+      const id = await openPayment(order, true);
+      return json({ id, ref: order.ref });
+    }
+
     if (body.action === 'create') {
+      // Order page: pay an existing unpaid order (its address is already on file).
       const order = await findOrder(body.ref, body.email);
       if (!order) return fail('Order not found.', 404);
       if (order.status !== 'awaiting_payment') return fail('This order is already paid or closed.', 409);
-      const count = (order.items as { qty: number }[]).reduce((n, i) => n + Number(i.qty || 0), 0);
-      const { ok, data } = await paypal('/v2/checkout/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          intent: 'CAPTURE',
-          purchase_units: [{
-            reference_id: order.ref,
-            invoice_id: order.ref,          // PayPal refuses a second payment for the same invoice
-            custom_id: order.id,
-            description: `${BRAND} order ${order.ref} (${count} ${count === 1 ? 'shirt' : 'shirts'})`,
-            soft_descriptor: DESCRIPTOR,
-            amount: { currency_code: 'USD', value: money(order.total) },
-          }],
-          application_context: {
-            brand_name: BRAND,              // what the customer sees on the PayPal page
-            shipping_preference: 'NO_SHIPPING', // we already have their address
-            user_action: 'PAY_NOW',
-          },
-        }),
-      });
-      if (!ok) { console.error('create failed', data); return fail('PayPal could not start the payment. Please try again.', 502); }
-      await db.from('orders').update({ paypal_order_id: data.id, updated_at: new Date().toISOString() }).eq('id', order.id);
-      return json({ id: data.id });
+      return json({ id: await openPayment(order, false) });
     }
 
     if (body.action === 'capture') {
-      const order = await findOrder(body.ref, body.email);
-      if (!order) return fail('Order not found.', 404);
-      if (order.paid_at) return json({ status: order.status === 'awaiting_payment' ? 'pending' : 'paid', ref: order.ref }); // already captured (e.g. a retry)
       const ppId = String(body.paypal_order_id ?? '');
       if (!/^[A-Z0-9]+$/.test(ppId)) return fail('Bad payment id.');
+      const { data: order } = await db.from('orders')
+        .select('id, ref, email, total, status, paid_at')
+        .eq('paypal_order_id', ppId).maybeSingle();
+      if (!order) return fail('Payment does not match an order.', 404);
+      if (order.paid_at) return json({ status: order.status === 'paid' || order.status === 'shipped' || order.status === 'completed' ? 'paid' : 'pending', ref: order.ref, email: order.email });
 
       // Make sure this PayPal order really belongs to this order before taking the money.
       const check = await paypal(`/v2/checkout/orders/${ppId}`);
@@ -148,20 +196,23 @@ Deno.serve(async (req) => {
       const capture = data.purchase_units?.[0]?.payments?.captures?.[0];
       const paid = Number(capture?.amount?.value);
       const method = data.payment_source?.card ? 'card' : 'paypal';
-      const amountOk = capture?.status === 'COMPLETED' && capture?.amount?.currency_code === 'USD' && money(paid) === money(order.total);
+      const completed = capture?.status === 'COMPLETED';
+      const amountOk = completed && capture?.amount?.currency_code === 'USD' && money(paid) === money(order.total);
+      const fromCheckout = order.status === 'checkout';
+      const who = fromCheckout ? buyer(data) : null; // only fill details for orders started without a form
       const now = new Date().toISOString();
       await db.from('orders').update({
+        ...(who ?? {}),
         payment_method: method,
-        paypal_order_id: ppId,
         paypal_capture_id: capture?.id ?? null,
         paid_amount: Number.isFinite(paid) ? paid : null,
-        paid_at: capture?.status === 'COMPLETED' ? now : null,
-        // Only mark paid when PayPal says completed and the amount is exactly right; otherwise leave it for the admin.
-        ...(amountOk ? { status: 'paid' } : {}),
+        paid_at: completed ? now : null,
+        // Paid only when PayPal says completed for exactly the right amount; otherwise the admin reviews it.
+        status: amountOk ? 'paid' : 'awaiting_payment',
         updated_at: now,
       }).eq('id', order.id);
       if (!amountOk) console.error('capture needs review', order.ref, capture?.status, capture?.amount);
-      return json({ status: amountOk ? 'paid' : 'pending', ref: order.ref });
+      return json({ status: amountOk ? 'paid' : 'pending', ref: order.ref, email: who?.email || order.email });
     }
 
     return fail('Unknown action');

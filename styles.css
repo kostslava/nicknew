@@ -362,3 +362,5 @@ dialog.zoom button{position:absolute;top:-14px;right:-14px;width:40px;height:40p
 .buy-row .qty span{min-width:26px;font-size:17px}
 .buy-row #addBtn{flex:1;min-width:0;min-height:58px;padding:0 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
 .buy-row #addBtn[disabled]{opacity:.55;cursor:not-allowed}
+.pay-lead{margin:-6px 2px 14px;font-size:14px;line-height:1.45;color:#3d5446}
+.co-pay .co-more{margin-top:14px}

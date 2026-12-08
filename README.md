@@ -7,7 +7,7 @@ Static storefront + admin on Vercel, data on Supabase (project `jersey-kingdom`,
 - `supabase/schema.sql` — tables, row-level security, `place_order` / `get_order` functions, photo bucket.
 - `supabase/reviews.sql` — product reviews (admins add them in /admin → Edit product → Reviews; shoppers see published ones).
 - `supabase/versions.sql` — fan and player versions: each product has its own price and stock status per version, and `place_order` charges the version picked.
-- `supabase/paypal.sql` + `supabase/functions/paypal/` — PayPal Checkout (see below).
+- `supabase/paypal.sql`, `supabase/paypal_express.sql` + `supabase/functions/paypal/`: PayPal Checkout (see below).
 - Support email (`jerseykingdomsoccer@gmail.com`) is set in `shared.js` as `SUPPORT_EMAIL`.
 
 Deploy: pushes to `main` deploy automatically on Vercel (no build step).
@@ -18,7 +18,7 @@ Admins add requests in /admin → **Site changes** (stored in `public.change_req
 
 ## PayPal checkout
 
-Customers pay on the checkout page with the official **PayPal** button or **Debit or credit card** (processed by PayPal, no PayPal account needed). The server part is the Supabase edge function `paypal`: it prices the payment from the database, takes the payment, checks the amount and marks the order **Paid**. Until it is set up, the site falls back to the old PayPal.Me link.
+Customers pay on the checkout page with the official **PayPal** button or **Debit or credit card** (processed by PayPal, no PayPal account needed). There is no form on our site: PayPal collects the customer's name, email and shipping address, and they are copied onto the order when the payment goes through. Someone who opens PayPal but doesn't pay leaves an **Unfinished** order (admin → Orders → Unfinished), which needs nothing doing. The server part is the Supabase edge function `paypal`: it prices the payment from the database, takes the payment, checks the amount and marks the order **Paid**. Until it is set up, the site falls back to the old PayPal.Me link.
 
 Setup (once):
 

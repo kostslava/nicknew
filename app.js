@@ -440,7 +440,7 @@
     const summary = `${linesHTML(false)}
         <div class="summary"><div><span>Subtotal</span><b>${total}</b></div><div><span>Shipping</span><b class="free">Free</b></div><div class="total"><span>Total (USD)</span><span>${total}</span></div></div>`;
     return `<div class="wrap co-wrap">
-      <ol class="steps" aria-label="Checkout progress"><li class="done"><a href="${link('cart')}">Cart</a></li><li class="on" aria-current="step">Details</li><li>Pay</li></ol>
+      <ol class="steps" aria-label="Checkout progress"><li class="done"><a href="${link('cart')}">Cart</a></li><li class="on" aria-current="step">Pay</li><li>Done</li></ol>
       <div class="page-title"><h1>Checkout</h1></div>
       <div class="co">
       <aside class="co-sum">
@@ -450,6 +450,7 @@
         </details>
       </aside>
       <form id="coForm" novalidate>
+        <div id="coDetails" hidden>
         <section class="co-card"><h2><span class="num">1</span>Contact</h2>
           <div class="co-grid">
             ${f('name', 'Full name', 'required autocomplete="name"', 'full')}
@@ -466,11 +467,13 @@
             ${f('postal', 'Postal / ZIP', 'required autocomplete="postal-code" autocapitalize="characters"')}
             ${f('country', 'Country', 'required autocomplete="country-name"')}
           </div>
-          <details class="co-more"><summary>Add an order note</summary><div class="fl full"><textarea id="note" name="note" placeholder=" " rows="3"></textarea><label for="note">Note for us (optional)</label></div></details>
         </section>
-        <section class="co-card co-pay"><h2><span class="num">3</span>Payment</h2>
+        </div>
+        <section class="co-card co-pay"><h2 id="payTitle">Pay ${total}</h2>
+          <p class="pay-lead" id="payLead">Nothing to fill in here: your name, email and shipping address are entered in PayPal.</p>
           <div id="payBox" class="pay-box"><div class="pay-loading"><span></span><span></span></div></div>
           <div id="payFallback" hidden><div class="pay-how"><span class="pp">PayPal</span><p>Place your order, then we show the exact amount and a PayPal link. We ship once payment arrives.</p></div></div>
+          <details class="co-more"><summary>Add an order note</summary><div class="fl full"><textarea id="note" name="note" placeholder=" " rows="3" maxlength="1000"></textarea><label for="note">Note for us (optional)</label></div></details>
         </section>
         <p class="err" id="coErr" role="alert"></p>
         <button class="btn block green co-btn" id="coBtn" type="submit" hidden><span>Place order</span><b>${total}</b></button>
@@ -515,41 +518,35 @@
     const cartPayload = () => cartLines().map(l => ({ product_id: l.product_id, version: lineVersion(byId(l.product_id), l)?.key || l.version || null, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
     const toOrder = (ref, email) => { location.hash = `#/order/${encodeURIComponent(ref)}?e=${encodeURIComponent(email)}`; };
 
-    // PayPal checkout: our order is created the first time someone presses a PayPal/card button,
-    // and reused if they cancel and try again with the same details.
-    let placed = null;
-    const ensureOrder = async () => {
-      const v = values(); const cart = cartPayload();
-      const key = JSON.stringify([v, cart]);
-      if (placed && placed.key === key) return placed;
-      const { data, error } = await sb.rpc('place_order', { customer: v, cart });
-      if (error) throw new Error(error.message || 'Could not save your order.');
-      placed = { key, ref: data.ref, email: v.email };
-      try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: data.ref, email: v.email })); } catch (_) {}
-      return placed;
-    };
     let mode = 'loading';
     paypalConfig().then(cfg => {
       if (!document.body.contains(form)) return; // left the page meanwhile
-      if (!cfg) { // PayPal checkout not set up: keep the old "place order, then pay by PayPal link" flow
+      if (!cfg) { // PayPal checkout not set up: fill in details here, then pay by PayPal link
         mode = 'link';
+        document.getElementById('coDetails').hidden = false;
         document.getElementById('payBox').hidden = true;
+        document.getElementById('payLead').hidden = true;
+        document.getElementById('payTitle').innerHTML = '<span class="num">3</span>Payment';
         document.getElementById('payFallback').hidden = false;
         document.getElementById('coBtn').hidden = false;
         return;
       }
+      // PayPal checkout: no form. The order is created when a button is pressed; PayPal collects the details.
       mode = 'paypal';
       mountPayPal(document.getElementById('payBox'), cfg, {
-        validate,
-        getOrder: ensureOrder,
-        onPaid: (o) => { setCart([]); toOrder(o.ref, o.email); },
+        createPayment: async () => (await payCall({ action: 'start', cart: cartPayload(), note: form.note.value })).id,
+        onPaid: (r) => {
+          setCart([]);
+          try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: r.ref, email: r.email })); } catch (_) {}
+          toOrder(r.ref, r.email);
+        },
         onError: (msg) => { err.textContent = msg; },
       });
     });
 
     form.onsubmit = async (e) => {
       e.preventDefault();
-      if (mode !== 'link') { if (validate()) err.textContent = 'Pick PayPal or card below to pay.'; return; }
+      if (mode !== 'link') { err.textContent = 'Pick PayPal or card above to pay.'; return; }
       if (!validate()) return;
       const v = values();
       const btn = document.getElementById('coBtn'); btn.disabled = true; btn.classList.add('busy'); btn.firstElementChild.textContent = 'Placing order…'; err.textContent = '';
@@ -591,7 +588,7 @@
     return data;
   };
   // Renders "PayPal" and "Debit or credit card" buttons into `box`.
-  // opts: validate() → bool, getOrder() → {ref,email}, onPaid({ref,email}), onError(message)
+  // opts: createPayment() → PayPal order id, onPaid({ref,email}), onError(message), validate() → bool (optional)
   async function mountPayPal(box, cfg, opts) {
     let paypal;
     try { paypal = await loadPayPalSdk(cfg.client_id); }
@@ -600,28 +597,28 @@
     box.innerHTML = `${cfg.env === 'sandbox' ? '<p class="pay-test">Test mode: no real money is taken.</p>' : ''}
       <div class="pay-btns"><div id="ppPaypal"></div><div id="ppCard"></div></div>
       <p class="pay-note">Card payments are processed securely by PayPal. You don't need a PayPal account.</p>`;
-    let order = null;
+    let explained = false;
     const make = (fundingSource, el) => {
       const btn = paypal.Buttons({
         fundingSource,
         style: { shape: 'pill', height: 50, label: 'pay', ...(fundingSource === paypal.FUNDING.PAYPAL ? { color: 'gold' } : { color: 'black' }) },
-        onClick: (_, actions) => (opts.validate() ? actions.resolve() : actions.reject()),
+        onClick: (_, actions) => (!opts.validate || opts.validate() ? actions.resolve() : actions.reject()),
         createOrder: async () => {
-          try {
-            order = await opts.getOrder();
-            return (await payCall({ action: 'create', ref: order.ref, email: order.email })).id;
-          } catch (e) { opts.onError(e.message); throw e; }
+          opts.onError(''); explained = false;
+          try { return await opts.createPayment(); }
+          catch (e) { explained = true; opts.onError(e.message); throw e; }
         },
         onApprove: async (data, actions) => {
           box.classList.add('paying');
           try {
-            const r = await payCall({ action: 'capture', ref: order.ref, email: order.email, paypal_order_id: data.orderID });
+            const r = await payCall({ action: 'capture', paypal_order_id: data.orderID });
             if (r.status === 'declined') { box.classList.remove('paying'); opts.onError('That payment method was declined. Try another card or PayPal.'); return actions.restart(); }
-            opts.onPaid(order);
+            opts.onPaid(r);
           } catch (e) { box.classList.remove('paying'); opts.onError(e.message); }
         },
         onCancel: () => opts.onError('Payment cancelled. Nothing was charged.'),
-        onError: () => opts.onError('Something went wrong with PayPal. Nothing was charged. Please try again.'),
+        // PayPal also calls this after our own createOrder error; keep our clearer message in that case.
+        onError: () => { if (!explained) opts.onError('Something went wrong with PayPal. Nothing was charged. Please try again.'); },
       });
       if (btn.isEligible()) btn.render(el); else el.remove();
     };
@@ -662,8 +659,7 @@
     }
     const box = slot.firstElementChild;
     mountPayPal(box, cfg, {
-      validate: () => true,
-      getOrder: async () => ({ ref: data.ref, email }),
+      createPayment: async () => (await payCall({ action: 'create', ref: data.ref, email })).id,
       onPaid: () => orderPage(ref, email),
       onError: (msg) => { document.getElementById('orderPayErr').textContent = msg; },
     });
