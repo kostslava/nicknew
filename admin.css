@@ -71,3 +71,12 @@ h2{font-size:19px;margin:0 0 14px;letter-spacing:-.02em}
 .login{max-width:400px;margin:40px auto}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,30px);opacity:0;pointer-events:none;padding:12px 18px;background:#141414;color:#fff;border-radius:12px;font-weight:700;font-size:14px;z-index:50;transition:.25s}
 #toast.show{opacity:1;transform:translate(-50%,0)}
+.req-body{white-space:pre-wrap;line-height:1.55;margin:10px 0}
+.req-reply{background:#F4F4F2;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.5;white-space:pre-wrap;margin-bottom:6px}
+.req.done,.req.wont_do{opacity:.85}
+.st.r-open{background:#FFF1D6;color:#7A4B00}
+.st.r-in_progress{background:#DCEBFF;color:#123E7A}
+.st.r-done{background:#DDF3E4;color:#11602F}
+.st.r-wont_do{background:#E9E9E5;color:#333}
+.badge.pri-high{background:#FCE8E6;color:#9E1C14}
+.badge.pri-low{background:#EFEFEB;color:#555}

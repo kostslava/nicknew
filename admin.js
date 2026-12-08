@@ -5,8 +5,8 @@
   const app = document.getElementById('app');
   const bar = document.getElementById('barRight');
   let session = null, isAdmin = false;
-  let products = [], orders = [], settings = null;
-  let orderFilter = 'open';
+  let products = [], orders = [], settings = null, requests = [];
+  let orderFilter = 'open', requestFilter = 'pending';
 
   const STATUSES = [['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled']];
   const statusLabel = s => (STATUSES.find(x => x[0] === s) || [, s])[1];
@@ -61,25 +61,29 @@
 
   // ---------- data ----------
   async function loadAll() {
-    const [p, o, s] = await Promise.all([
+    const [p, o, s, r] = await Promise.all([
       sb.from('products').select('*').order('sort').order('created_at', { ascending: false }),
       sb.from('orders').select('*').order('created_at', { ascending: false }).limit(500),
-      sb.from('settings').select('*').eq('id', 1).single()
+      sb.from('settings').select('*').eq('id', 1).single(),
+      sb.from('change_requests').select('*').order('created_at', { ascending: false }).limit(500)
     ]);
-    if (p.error || o.error || s.error) toast('Could not load everything: ' + (p.error || o.error || s.error).message);
-    products = p.data || []; orders = o.data || []; settings = s.data;
+    const bad = p.error || o.error || s.error || r.error;
+    if (bad) toast('Could not load everything: ' + bad.message);
+    products = p.data || []; orders = o.data || []; settings = s.data; requests = r.data || [];
   }
 
   // ---------- views ----------
   function tabs(active) {
     const open = orders.filter(o => o.status === 'awaiting_payment' || o.status === 'paid').length;
-    return `<nav class="tabs">${[['products', 'Products', products.length], ['orders', 'Orders', open], ['settings', 'Settings', null]]
+    const pendingReq = requests.filter(x => x.status === 'open' || x.status === 'in_progress').length;
+    return `<nav class="tabs">${[['products', 'Products', products.length], ['orders', 'Orders', open], ['requests', 'Site changes', pendingReq], ['settings', 'Settings', null]]
       .map(([k, l, n]) => `<a class="tab ${active === k ? 'on' : ''}" href="#${k}">${l}${n !== null ? `<span class="n">${n}</span>` : ''}</a>`).join('')}</nav>`;
   }
   function render() {
     const [view, id] = location.hash.replace(/^#/, '').split('/');
     if (view === 'orders') return ordersView();
     if (view === 'settings') return settingsView();
+    if (view === 'requests') return requestsView();
     if (view === 'products' && id) return productEditor(id === 'new' ? null : id);
     return productsView();
   }
@@ -257,6 +261,51 @@
     const { data, error } = await sb.from('orders').update(row).eq('id', id).select().single();
     if (error) { toast(error.message); return; }
     Object.assign(o, data); toast(`${o.ref} saved`); ordersView();
+  }
+
+  // ---------- site change requests ----------
+  const REQ_STATUS = { open: 'Not started', in_progress: 'In progress', done: 'Done', wont_do: "Won't do" };
+  function requestsView() {
+    const filters = [['pending', 'To do'], ['done', 'Done'], ['wont_do', "Won't do"], ['all', 'All']];
+    const order = { high: 0, normal: 1, low: 2 };
+    let list = requests.filter(x => requestFilter === 'all' ? true : requestFilter === 'pending' ? (x.status === 'open' || x.status === 'in_progress') : x.status === requestFilter);
+    if (requestFilter === 'pending') list = [...list].sort((a, b) => (order[a.priority] - order[b.priority]) || (new Date(a.created_at) - new Date(b.created_at)));
+    const me = (session.user.email || '').toLowerCase();
+    app.innerHTML = tabs('requests') + `<div class="spread" style="margin-bottom:6px"><h1>Site changes</h1><button class="btn ghost small" id="rRefresh">Refresh</button></div>
+      <p class="hint" style="margin:0 0 14px">Write down anything you want changed on the site. Claude works through the list when asked and replies on each one.</p>
+      <form id="rf" class="panel form" style="margin-bottom:18px">
+        <div class="field full"><label for="r_body">What should change?</label><textarea id="r_body" maxlength="4000" required placeholder="e.g. Make the product photos bigger on phones, and add a size chart image to every product page."></textarea></div>
+        <div class="field"><label for="r_pri">Priority</label><select id="r_pri"><option value="normal">Normal</option><option value="high">High</option><option value="low">Low</option></select></div>
+        <div class="field" style="justify-content:flex-end"><button class="btn" type="submit" id="r_add">Add request</button></div>
+        <p class="err full" id="rerr" style="margin:0"></p>
+      </form>
+      <div class="filters">${filters.map(([k, l]) => `<button class="tab ${requestFilter === k ? 'on' : ''}" data-rf="${k}">${l}</button>`).join('')}</div>
+      <div class="list">${list.length ? list.map(x => `<div class="order req ${esc(x.status)}">
+        <div class="order-head"><div><span class="st r-${esc(x.status)}">${esc(REQ_STATUS[x.status] || x.status)}</span>${x.priority !== 'normal' ? ` <span class="badge pri-${esc(x.priority)}">${esc(x.priority)} priority</span>` : ''}</div>
+        <span class="hint">${esc(x.author_email)} · ${new Date(x.created_at).toLocaleString()}</span></div>
+        <p class="req-body">${esc(x.body)}</p>
+        ${x.response ? `<div class="req-reply"><b>Claude${x.resolved_at ? ' · ' + new Date(x.resolved_at).toLocaleDateString() : ''}:</b> ${esc(x.response)}</div>` : ''}
+        ${x.status === 'open' && x.author_email === me ? `<div class="row" style="justify-content:flex-end"><button class="btn small danger" data-rdel="${x.id}">Withdraw</button></div>` : ''}
+      </div>`).join('') : `<div class="panel muted">${requestFilter === 'pending' ? 'Nothing waiting. Add a request above.' : 'Nothing here yet.'}</div>`}</div>`;
+    app.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { requestFilter = b.dataset.rf; requestsView(); });
+    document.getElementById('rRefresh').onclick = async () => { await loadAll(); requestsView(); toast('Refreshed'); };
+    document.getElementById('rf').onsubmit = async e => {
+      e.preventDefault();
+      const body = document.getElementById('r_body').value.trim();
+      const err = document.getElementById('rerr'); err.textContent = '';
+      if (!body) { err.textContent = 'Describe the change first.'; return; }
+      const btn = document.getElementById('r_add'); btn.disabled = true;
+      const { data, error } = await sb.from('change_requests').insert({ body, priority: document.getElementById('r_pri').value, author_email: me }).select().single();
+      btn.disabled = false;
+      if (error) { err.textContent = error.message; return; }
+      requests.unshift(data); requestFilter = 'pending'; toast('Request added'); requestsView();
+    };
+    app.querySelectorAll('[data-rdel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Withdraw this request?')) return;
+      const { error } = await sb.from('change_requests').delete().eq('id', b.dataset.rdel);
+      if (error) { toast(error.message); return; }
+      requests = requests.filter(x => x.id !== b.dataset.rdel); toast('Request withdrawn'); requestsView();
+    });
   }
 
   function settingsView() {
