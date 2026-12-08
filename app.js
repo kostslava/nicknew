@@ -431,42 +431,89 @@
 
   function checkoutPage() {
     if (!cartLines().length) return cartPage();
-    const f = (id, label, attrs = '', cls = '') => `<div class="field ${cls}"><label for="${id}">${label}</label><input id="${id}" name="${id}" ${attrs}></div>`;
-    return `<div class="wrap"><div class="page-title"><h1>Checkout</h1></div><div class="co">
+    // Floating-label field: the label sits inside the box and shrinks up when you type.
+    const f = (id, label, attrs = '', cls = '') => `<div class="fl ${cls}"><input id="${id}" name="${id}" placeholder=" " ${attrs}><label for="${id}">${label}</label><small class="fl-err" id="${id}Err"></small></div>`;
+    const lines = cartLines();
+    const count = lines.reduce((n, l) => n + l.qty, 0);
+    const total = money(cartTotal());
+    const summary = `${linesHTML(false)}
+        <div class="summary"><div><span>Subtotal</span><b>${total}</b></div><div><span>Shipping</span><b class="free">Free</b></div><div class="total"><span>Total (USD)</span><span>${total}</span></div></div>`;
+    return `<div class="wrap co-wrap">
+      <ol class="steps" aria-label="Checkout progress"><li class="done"><a href="${link('cart')}">Cart</a></li><li class="on" aria-current="step">Details</li><li>Pay</li></ol>
+      <div class="page-title"><h1>Checkout</h1></div>
+      <div class="co">
+      <aside class="co-sum">
+        <details class="co-sum-box" id="coSum">
+          <summary><span>Your order <em>${count} ${count === 1 ? 'item' : 'items'}</em></span><b>${total}</b><i class="chev" aria-hidden="true"></i></summary>
+          <div class="co-sum-body">${summary}<p class="hint">Arrives in ${esc(settings.delivery_estimate)} after payment.</p></div>
+        </details>
+      </aside>
       <form id="coForm" novalidate>
-        <div class="form-grid">
-          ${f('name', 'Full name', 'required autocomplete="name"', 'full')}
-          ${f('email', 'Email', 'type="email" required autocomplete="email"')}
-          ${f('phone', 'Phone', 'type="tel" autocomplete="tel"')}
-          ${f('street', 'Street address', 'required autocomplete="street-address"', 'full')}
-          ${f('city', 'City', 'required autocomplete="address-level2"')}
-          ${f('region', 'Province / State', 'autocomplete="address-level1"')}
-          ${f('postal', 'Postal / ZIP code', 'required autocomplete="postal-code"')}
-          ${f('country', 'Country', 'required autocomplete="country-name"')}
-          <div class="field full"><label for="note">Order note (optional)</label><textarea id="note" name="note"></textarea></div>
-        </div>
-        <p class="err" id="coErr" style="min-height:20px"></p>
-        <button class="btn block green" id="coBtn" type="submit">Place order · ${money(cartTotal())}</button>
-        <p class="hint">After placing the order you'll get the exact amount and a PayPal link. We ship once payment is confirmed.</p>
+        <section class="co-card"><h2><span class="num">1</span>Contact</h2>
+          <div class="co-grid">
+            ${f('name', 'Full name', 'required autocomplete="name"', 'full')}
+            ${f('email', 'Email', 'type="email" required autocomplete="email" inputmode="email"', 'full')}
+            ${f('phone', 'Phone (optional)', 'type="tel" autocomplete="tel" inputmode="tel"', 'full')}
+          </div>
+          <p class="co-note">So we can reach you about your order.</p>
+        </section>
+        <section class="co-card"><h2><span class="num">2</span>Shipping address</h2>
+          <div class="co-grid">
+            ${f('street', 'Street address', 'required autocomplete="street-address"', 'full')}
+            ${f('city', 'City', 'required autocomplete="address-level2"')}
+            ${f('region', 'State / Prov.', 'autocomplete="address-level1"')}
+            ${f('postal', 'Postal / ZIP', 'required autocomplete="postal-code" autocapitalize="characters"')}
+            ${f('country', 'Country', 'required autocomplete="country-name"')}
+          </div>
+          <details class="co-more"><summary>Add an order note</summary><div class="fl full"><textarea id="note" name="note" placeholder=" " rows="3"></textarea><label for="note">Note for us (optional)</label></div></details>
+        </section>
+        <section class="co-card co-pay"><h2><span class="num">3</span>Payment</h2>
+          <div class="pay-how"><span class="pp">PayPal</span><p>Place your order, then we show the exact amount and a PayPal link. We ship once payment arrives.</p></div>
+        </section>
+        <p class="err" id="coErr" role="alert"></p>
+        <button class="btn block green co-btn" id="coBtn" type="submit"><span>Place order</span><b>${total}</b></button>
+        <p class="hint co-trust">Free shipping · Arrives in ${esc(settings.delivery_estimate)} · Questions? ${esc(SUPPORT_EMAIL)}</p>
       </form>
-      <aside class="box"><h2 style="margin-top:0">Your order</h2>${linesHTML(false)}
-        <div class="summary"><div><span>Shipping</span><b>Free</b></div><div class="total"><span>Total (USD)</span><span>${money(cartTotal())}</span></div></div>
-        <p class="hint">Arrives in ${esc(settings.delivery_estimate)} after payment.</p></aside>
-    </div></div>`;
+      </div></div>`;
   }
   function bindCheckout() {
     const form = document.getElementById('coForm'); if (!form) return;
+    // Order summary starts open on wide screens, folded on phones so the form comes first.
+    const sum = document.getElementById('coSum');
+    if (sum && window.matchMedia('(min-width:900px)').matches) sum.open = true;
+    const required = ['name', 'email', 'street', 'city', 'postal', 'country'];
+    const problem = (k, v) => {
+      if (required.includes(k) && !String(v || '').trim()) return 'Required';
+      if (k === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return 'Enter a valid email';
+      return '';
+    };
+    const mark = (k, msg) => {
+      const el = form.elements[k]; if (!el) return;
+      el.closest('.fl').classList.toggle('bad', !!msg);
+      el.setAttribute('aria-invalid', msg ? 'true' : 'false');
+      document.getElementById(k + 'Err').textContent = msg;
+    };
+    // Check a field when you leave it, and clear its error as soon as you fix it.
+    [...required].forEach(k => {
+      const el = form.elements[k];
+      el.addEventListener('blur', () => { if (el.value) mark(k, problem(k, el.value)); });
+      el.addEventListener('input', () => { if (el.closest('.fl').classList.contains('bad')) mark(k, problem(k, el.value)); });
+    });
     form.onsubmit = async (e) => {
       e.preventDefault();
       const v = Object.fromEntries(new FormData(form).entries());
       const err = document.getElementById('coErr');
-      const missing = ['name', 'email', 'street', 'city', 'postal', 'country'].filter(k => !String(v[k] || '').trim());
-      if (missing.length) { err.textContent = 'Please fill in every required field.'; form.elements[missing[0]].focus(); return; }
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) { err.textContent = 'Enter a valid email address.'; form.email.focus(); return; }
-      const btn = document.getElementById('coBtn'); btn.disabled = true; btn.textContent = 'Placing order…'; err.textContent = '';
+      const bad = required.filter(k => { const m = problem(k, v[k]); mark(k, m); return m; });
+      if (bad.length) {
+        err.textContent = bad.length === 1 ? 'One field needs a look.' : `${bad.length} fields need a look.`;
+        form.elements[bad[0]].focus();
+        form.elements[bad[0]].closest('.co-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      const btn = document.getElementById('coBtn'); btn.disabled = true; btn.classList.add('busy'); btn.firstElementChild.textContent = 'Placing order…'; err.textContent = '';
       const cart = cartLines().map(l => ({ product_id: l.product_id, version: lineVersion(byId(l.product_id), l)?.key || l.version || null, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
       const { data, error } = await sb.rpc('place_order', { customer: v, cart });
-      if (error) { err.textContent = error.message || 'Something went wrong. Please try again.'; btn.disabled = false; btn.textContent = `Place order · ${money(cartTotal())}`; return; }
+      if (error) { err.textContent = error.message || 'Something went wrong. Please try again.'; btn.disabled = false; btn.classList.remove('busy'); btn.firstElementChild.textContent = 'Place order'; return; }
       setCart([]);
       try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: data.ref, email: v.email })); } catch (_) {}
       location.hash = `#/order/${encodeURIComponent(data.ref)}?e=${encodeURIComponent(v.email)}`;
