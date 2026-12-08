@@ -1,9 +1,9 @@
 {
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/1", "destination": "/index.html" },
-    { "source": "/2", "destination": "/index.html" },
-    { "source": "/3", "destination": "/index.html" },
+    { "source": "/1", "destination": "/" },
+    { "source": "/2", "destination": "/" },
+    { "source": "/3", "destination": "/" },
     { "source": "/admin", "destination": "/admin.html" }
   ],
   "headers": [
