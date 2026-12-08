@@ -16,9 +16,10 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 const BRAND = 'Jersey Kingdom';
 const DESCRIPTOR = 'JERSEYKINGDOM'; // shows on card statements (PayPal adds its own prefix)
 
-const CLIENT_ID = Deno.env.get('PAYPAL_CLIENT_ID') ?? '';
-const SECRET = Deno.env.get('PAYPAL_CLIENT_SECRET') ?? '';
-const ENV = (Deno.env.get('PAYPAL_ENV') ?? 'sandbox') === 'live' ? 'live' : 'sandbox';
+// .trim(): pasted secrets often carry a stray space or newline, which PayPal rejects.
+const CLIENT_ID = (Deno.env.get('PAYPAL_CLIENT_ID') ?? '').trim();
+const SECRET = (Deno.env.get('PAYPAL_CLIENT_SECRET') ?? '').trim();
+const ENV = (Deno.env.get('PAYPAL_ENV') ?? 'sandbox').trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
 const API = ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -34,14 +35,23 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const fail = (message: string, status = 400) => json({ error: message }, status);
 
+// PayPal access tokens last hours; reuse one per function instance instead of signing in on every call.
+let cached: { value: string; until: number } | null = null;
 async function token(): Promise<string> {
+  if (cached && Date.now() < cached.until) return cached.value;
   const res = await fetch(`${API}/v1/oauth2/token`, {
     method: 'POST',
     headers: { Authorization: 'Basic ' + btoa(`${CLIENT_ID}:${SECRET}`), 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=client_credentials',
   });
-  if (!res.ok) throw new Error('PayPal sign-in failed');
-  return (await res.json()).access_token;
+  if (!res.ok) {
+    // Log PayPal's reason (e.g. invalid_client = wrong id/secret pair, or live keys used in sandbox) — never the secret.
+    const why = await res.json().catch(() => ({}));
+    throw new Error(`PayPal sign-in failed (${ENV}, HTTP ${res.status}): ${why.error ?? ''} ${why.error_description ?? ''}`);
+  }
+  const t = await res.json();
+  cached = { value: t.access_token, until: Date.now() + Math.max(60, Number(t.expires_in || 0) - 300) * 1000 };
+  return t.access_token;
 }
 
 async function paypal(path: string, init: RequestInit & { requestId?: string } = {}) {
@@ -72,7 +82,10 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return fail('Bad request'); }
 
   if (body.action === 'config') {
-    return json({ client_id: CLIENT_ID && SECRET ? CLIENT_ID : null, env: ENV });
+    if (!CLIENT_ID || !SECRET) return json({ client_id: null, env: ENV, problem: 'missing' });
+    // Only offer the PayPal buttons if PayPal accepts our keys; otherwise the site falls back to the PayPal.Me link.
+    try { await token(); } catch (e) { console.error(e); return json({ client_id: null, env: ENV, problem: 'rejected' }); }
+    return json({ client_id: CLIENT_ID, env: ENV });
   }
   if (!CLIENT_ID || !SECRET) return fail('PayPal checkout is not set up yet.', 503);
 

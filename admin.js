@@ -674,7 +674,9 @@
       const el = document.getElementById('ppStatus'); if (!el) return;
       el.innerHTML = data && data.client_id
         ? (data.env === 'live' ? '✓ Connected. Customers pay with PayPal or card.' : '✓ Connected in <b>test mode</b> (sandbox). No real money is taken; switch PAYPAL_ENV to live when ready.')
-        : 'Not set up. Customers get the PayPal.Me link instead. See README → PayPal checkout.';
+        : data && data.problem === 'rejected'
+          ? `⚠ PayPal rejected the keys (${data.env}). Check PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are from the same app and the same mode as PAYPAL_ENV. Customers get the PayPal.Me link until this is fixed.`
+          : 'Not set up. Customers get the PayPal.Me link instead. See README → PayPal checkout.';
     }).catch(() => { const el = document.getElementById('ppStatus'); if (el) el.textContent = 'Could not check.'; });
     app.innerHTML = tabs('settings') + `<h1 style="margin-bottom:14px">Settings</h1>
       <form id="sf" class="panel form">
