@@ -589,6 +589,14 @@
     document.getElementById('refresh').onclick = async () => { await loadAll(); ordersView(); toast('Orders refreshed'); };
     app.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveOrder(b.dataset.save));
   }
+  // How the order was paid, from the PayPal checkout (blank for PayPal.Me / manual payments).
+  function paymentLine(o) {
+    if (!o.paypal_capture_id && !o.paid_at) return o.paypal_order_id ? `<div class="pay-line wait">Started PayPal checkout, not paid yet</div>` : '';
+    const how = o.payment_method === 'card' ? 'Card (through PayPal)' : 'PayPal';
+    const mismatch = o.paid_amount != null && Number(o.paid_amount).toFixed(2) !== Number(o.total).toFixed(2);
+    return `<div class="pay-line ${mismatch || !o.paid_at ? 'warn' : ''}">${mismatch ? '⚠ ' : '✓ '}Paid ${o.paid_amount != null ? money(o.paid_amount) : ''} by ${how}${o.paid_at ? ' · ' + new Date(o.paid_at).toLocaleString() : ' · pending at PayPal'}${mismatch ? ' · amount differs from order total, check PayPal' : ''}
+      <span class="hint">PayPal transaction ${esc(o.paypal_capture_id || '')}. Refund it from the PayPal business account.</span></div>`;
+  }
   function orderCard(o) {
     const a = o.address || {};
     return `<div class="order">
@@ -598,6 +606,7 @@
       <div class="hint">Ship to: ${esc([a.street, a.city, a.region, a.postal, a.country].filter(Boolean).join(', '))}</div>
       <ul>${(o.items || []).map(i => `<li>${esc(i.name)}${i.version ? ` (${i.version === 'player' ? 'Player' : 'Fan'} version)` : ''} — size ${esc(i.size)} × ${i.qty}${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · print “' + esc(i.personalization) + '”' : ''} · ${money(i.unit_price * i.qty)}</li>`).join('')}</ul>
       ${o.note ? `<div class="hint">Customer note: ${esc(o.note)}</div>` : ''}
+      ${paymentLine(o)}
       <div class="order-edit">
         <div class="field"><label for="s_${o.id}">Status</label><select id="s_${o.id}">${STATUSES.map(([k, l]) => `<option value="${k}" ${k === o.status ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div class="field"><label for="t_${o.id}">Tracking number</label><input id="t_${o.id}" value="${esc(o.tracking)}"></div>
@@ -661,9 +670,16 @@
 
   function settingsView() {
     const s = settings;
+    sb.functions.invoke('paypal', { body: { action: 'config' } }).then(({ data }) => {
+      const el = document.getElementById('ppStatus'); if (!el) return;
+      el.innerHTML = data && data.client_id
+        ? (data.env === 'live' ? '✓ Connected. Customers pay with PayPal or card.' : '✓ Connected in <b>test mode</b> (sandbox). No real money is taken; switch PAYPAL_ENV to live when ready.')
+        : 'Not set up. Customers get the PayPal.Me link instead. See README → PayPal checkout.';
+    }).catch(() => { const el = document.getElementById('ppStatus'); if (el) el.textContent = 'Could not check.'; });
     app.innerHTML = tabs('settings') + `<h1 style="margin-bottom:14px">Settings</h1>
       <form id="sf" class="panel form">
-        <div class="field"><label for="s_paypal">PayPal.Me username</label><input id="s_paypal" required value="${esc(s.paypal_handle)}"></div>
+        <div class="field full"><span class="lbl">PayPal checkout (PayPal and card buttons)</span><div class="static" id="ppStatus">Checking…</div></div>
+        <div class="field"><label for="s_paypal">PayPal.Me username <span class="hint">· backup</span></label><input id="s_paypal" required value="${esc(s.paypal_handle)}"><span class="hint">Only used if PayPal checkout isn't set up.</span></div>
         <div class="field"><span class="lbl">Support email (shown to customers)</span><div class="static">${esc(SUPPORT_EMAIL)}</div><span class="hint">Set in the site code (shared.js).</span></div>
         <div class="field full"><label for="s_instr">Payment instructions (shown after checkout)</label><textarea id="s_instr" required>${esc(s.payment_instructions)}</textarea></div>
         <div class="field full"><label>Patch options <span class="hint">· type one and press Enter</span></label><div id="s_patches"></div></div>

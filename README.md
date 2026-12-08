@@ -7,6 +7,7 @@ Static storefront + admin on Vercel, data on Supabase (project `jersey-kingdom`,
 - `supabase/schema.sql` — tables, row-level security, `place_order` / `get_order` functions, photo bucket.
 - `supabase/reviews.sql` — product reviews (admins add them in /admin → Edit product → Reviews; shoppers see published ones).
 - `supabase/versions.sql` — fan and player versions: each product has its own price and stock status per version, and `place_order` charges the version picked.
+- `supabase/paypal.sql` + `supabase/functions/paypal/` — PayPal Checkout (see below).
 - Support email (`jerseykingdomsoccer@gmail.com`) is set in `shared.js` as `SUPPORT_EMAIL`.
 
 Deploy: pushes to `main` deploy automatically on Vercel (no build step).
@@ -14,3 +15,22 @@ Add an admin: create the user in Supabase → Authentication → Users, then `in
 
 ## Site change requests
 Admins add requests in /admin → **Site changes** (stored in `public.change_requests`). When asked, Claude reads the open ones, makes the changes in this repo, and sets each request's `status` (`in_progress`, `done`, `wont_do`) and `response` directly in the database. Admins can't edit status or replies, only add requests and withdraw ones that haven't started.
+
+## PayPal checkout
+
+Customers pay on the checkout page with the official **PayPal** button or **Debit or credit card** (processed by PayPal, no PayPal account needed). The server part is the Supabase edge function `paypal`: it prices the payment from the database, takes the payment, checks the amount and marks the order **Paid**. Until it is set up, the site falls back to the old PayPal.Me link.
+
+Setup (once):
+
+1. **Use a PayPal Business account** signed up with `jerseykingdomsoccer@gmail.com`, with the business name set to *Jersey Kingdom*. Customers see that name, not a personal one, and refunds are made from this account.
+2. Go to [developer.paypal.com](https://developer.paypal.com) → *Apps & Credentials*, log in with that account and create an app. Start in **Sandbox** (test mode).
+3. In Supabase → *Edge Functions* → *Secrets*, add:
+   - `PAYPAL_CLIENT_ID`: the app's Client ID
+   - `PAYPAL_CLIENT_SECRET`: the app's Secret (never put this in the site code)
+   - `PAYPAL_ENV`: `sandbox` while testing, `live` when ready
+4. Admin → Settings shows whether PayPal checkout is connected. In sandbox the checkout shows a "Test mode" banner; pay with a sandbox buyer account from the PayPal developer dashboard.
+5. To go live: switch the PayPal developer dashboard to **Live**, copy the live Client ID and Secret into the same secrets, and set `PAYPAL_ENV` to `live`.
+
+Refunds: open the payment in the PayPal business account (Activity) and press *Refund*. Each paid order in admin shows the PayPal transaction ID to search for.
+
+Deploy the function after changing it: `supabase functions deploy paypal --no-verify-jwt` (it checks the order reference + email itself; the site's publishable key is not a JWT).

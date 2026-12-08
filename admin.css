@@ -292,3 +292,9 @@ dialog.modal::backdrop{background:rgba(8,30,18,.55)}
   dialog.modal[open]{animation:modalIn .28s cubic-bezier(.2,.8,.3,1.1)}
   @keyframes modalIn{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
 }
+
+/* payment line on orders */
+.pay-line{margin-top:10px;padding:10px 14px;border-radius:14px;background:#E8F3EA;color:#0E4D2E;font-weight:700;font-size:14px;display:flex;flex-direction:column;gap:2px}
+.pay-line .hint{font-weight:500}
+.pay-line.warn{background:#FFF1E6;color:#8a3b00}
+.pay-line.wait{background:#F3F3EF;color:#5f6b63;font-weight:600}

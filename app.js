@@ -468,10 +468,11 @@
           <details class="co-more"><summary>Add an order note</summary><div class="fl full"><textarea id="note" name="note" placeholder=" " rows="3"></textarea><label for="note">Note for us (optional)</label></div></details>
         </section>
         <section class="co-card co-pay"><h2><span class="num">3</span>Payment</h2>
-          <div class="pay-how"><span class="pp">PayPal</span><p>Place your order, then we show the exact amount and a PayPal link. We ship once payment arrives.</p></div>
+          <div id="payBox" class="pay-box"><div class="pay-loading"><span></span><span></span></div></div>
+          <div id="payFallback" hidden><div class="pay-how"><span class="pp">PayPal</span><p>Place your order, then we show the exact amount and a PayPal link. We ship once payment arrives.</p></div></div>
         </section>
         <p class="err" id="coErr" role="alert"></p>
-        <button class="btn block green co-btn" id="coBtn" type="submit"><span>Place order</span><b>${total}</b></button>
+        <button class="btn block green co-btn" id="coBtn" type="submit" hidden><span>Place order</span><b>${total}</b></button>
         <p class="hint co-trust">Free shipping · Arrives in ${esc(settings.delivery_estimate)} · Questions? ${esc(SUPPORT_EMAIL)}</p>
       </form>
       </div></div>`;
@@ -499,25 +500,132 @@
       el.addEventListener('blur', () => { if (el.value) mark(k, problem(k, el.value)); });
       el.addEventListener('input', () => { if (el.closest('.fl').classList.contains('bad')) mark(k, problem(k, el.value)); });
     });
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const v = Object.fromEntries(new FormData(form).entries());
-      const err = document.getElementById('coErr');
+    const err = document.getElementById('coErr');
+    const values = () => Object.fromEntries(new FormData(form).entries());
+    const validate = () => {
+      const v = values();
       const bad = required.filter(k => { const m = problem(k, v[k]); mark(k, m); return m; });
-      if (bad.length) {
-        err.textContent = bad.length === 1 ? 'One field needs a look.' : `${bad.length} fields need a look.`;
-        form.elements[bad[0]].focus();
-        form.elements[bad[0]].closest('.co-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (!bad.length) { err.textContent = ''; return true; }
+      err.textContent = bad.length === 1 ? 'One field needs a look.' : `${bad.length} fields need a look.`;
+      form.elements[bad[0]].focus();
+      form.elements[bad[0]].closest('.co-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return false;
+    };
+    const cartPayload = () => cartLines().map(l => ({ product_id: l.product_id, version: lineVersion(byId(l.product_id), l)?.key || l.version || null, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
+    const toOrder = (ref, email) => { location.hash = `#/order/${encodeURIComponent(ref)}?e=${encodeURIComponent(email)}`; };
+
+    // PayPal checkout: our order is created the first time someone presses a PayPal/card button,
+    // and reused if they cancel and try again with the same details.
+    let placed = null;
+    const ensureOrder = async () => {
+      const v = values(); const cart = cartPayload();
+      const key = JSON.stringify([v, cart]);
+      if (placed && placed.key === key) return placed;
+      const { data, error } = await sb.rpc('place_order', { customer: v, cart });
+      if (error) throw new Error(error.message || 'Could not save your order.');
+      placed = { key, ref: data.ref, email: v.email };
+      try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: data.ref, email: v.email })); } catch (_) {}
+      return placed;
+    };
+    let mode = 'loading';
+    paypalConfig().then(cfg => {
+      if (!document.body.contains(form)) return; // left the page meanwhile
+      if (!cfg) { // PayPal checkout not set up: keep the old "place order, then pay by PayPal link" flow
+        mode = 'link';
+        document.getElementById('payBox').hidden = true;
+        document.getElementById('payFallback').hidden = false;
+        document.getElementById('coBtn').hidden = false;
         return;
       }
+      mode = 'paypal';
+      mountPayPal(document.getElementById('payBox'), cfg, {
+        validate,
+        getOrder: ensureOrder,
+        onPaid: (o) => { setCart([]); toOrder(o.ref, o.email); },
+        onError: (msg) => { err.textContent = msg; },
+      });
+    });
+
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (mode !== 'link') { if (validate()) err.textContent = 'Pick PayPal or card below to pay.'; return; }
+      if (!validate()) return;
+      const v = values();
       const btn = document.getElementById('coBtn'); btn.disabled = true; btn.classList.add('busy'); btn.firstElementChild.textContent = 'Placing order…'; err.textContent = '';
-      const cart = cartLines().map(l => ({ product_id: l.product_id, version: lineVersion(byId(l.product_id), l)?.key || l.version || null, size: l.size, qty: l.qty, patch: l.patch || null, personalization: l.personalization || null }));
-      const { data, error } = await sb.rpc('place_order', { customer: v, cart });
+      const { data, error } = await sb.rpc('place_order', { customer: v, cart: cartPayload() });
       if (error) { err.textContent = error.message || 'Something went wrong. Please try again.'; btn.disabled = false; btn.classList.remove('busy'); btn.firstElementChild.textContent = 'Place order'; return; }
       setCart([]);
       try { sessionStorage.setItem('jk_last_order', JSON.stringify({ ref: data.ref, email: v.email })); } catch (_) {}
-      location.hash = `#/order/${encodeURIComponent(data.ref)}?e=${encodeURIComponent(v.email)}`;
+      toOrder(data.ref, v.email);
     };
+  }
+
+  // ---------- PayPal checkout (server side: supabase/functions/paypal) ----------
+  let paypalCfg = null;
+  function paypalConfig() {
+    // null = not set up (or unreachable) → the site falls back to the PayPal.Me link.
+    paypalCfg = paypalCfg || sb.functions.invoke('paypal', { body: { action: 'config' } })
+      .then(({ data }) => (data && data.client_id ? data : null))
+      .catch(() => null);
+    return paypalCfg;
+  }
+  let sdkLoad = null;
+  function loadPayPalSdk(clientId) {
+    sdkLoad = sdkLoad || new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(clientId)}&currency=USD&intent=capture&components=buttons&enable-funding=card&disable-funding=paylater,credit`;
+      s.onload = () => resolve(window.paypal);
+      s.onerror = () => { sdkLoad = null; reject(new Error('PayPal did not load')); };
+      document.head.appendChild(s);
+    });
+    return sdkLoad;
+  }
+  const payCall = async (body) => {
+    const { data, error } = await sb.functions.invoke('paypal', { body });
+    if (error) {
+      let msg = 'Payment service error. Please try again.';
+      try { msg = (await error.context.json()).error || msg; } catch (_) {}
+      throw new Error(msg);
+    }
+    return data;
+  };
+  // Renders "PayPal" and "Debit or credit card" buttons into `box`.
+  // opts: validate() → bool, getOrder() → {ref,email}, onPaid({ref,email}), onError(message)
+  async function mountPayPal(box, cfg, opts) {
+    let paypal;
+    try { paypal = await loadPayPalSdk(cfg.client_id); }
+    catch (_) { box.innerHTML = `<p class="err">PayPal didn't load. Check your connection and refresh the page.</p>`; return; }
+    if (!document.body.contains(box)) return;
+    box.innerHTML = `${cfg.env === 'sandbox' ? '<p class="pay-test">Test mode: no real money is taken.</p>' : ''}
+      <div class="pay-btns"><div id="ppPaypal"></div><div id="ppCard"></div></div>
+      <p class="pay-note">Card payments are processed securely by PayPal. You don't need a PayPal account.</p>`;
+    let order = null;
+    const make = (fundingSource, el) => {
+      const btn = paypal.Buttons({
+        fundingSource,
+        style: { shape: 'pill', height: 50, label: 'pay', ...(fundingSource === paypal.FUNDING.PAYPAL ? { color: 'gold' } : { color: 'black' }) },
+        onClick: (_, actions) => (opts.validate() ? actions.resolve() : actions.reject()),
+        createOrder: async () => {
+          try {
+            order = await opts.getOrder();
+            return (await payCall({ action: 'create', ref: order.ref, email: order.email })).id;
+          } catch (e) { opts.onError(e.message); throw e; }
+        },
+        onApprove: async (data, actions) => {
+          box.classList.add('paying');
+          try {
+            const r = await payCall({ action: 'capture', ref: order.ref, email: order.email, paypal_order_id: data.orderID });
+            if (r.status === 'declined') { box.classList.remove('paying'); opts.onError('That payment method was declined. Try another card or PayPal.'); return actions.restart(); }
+            opts.onPaid(order);
+          } catch (e) { box.classList.remove('paying'); opts.onError(e.message); }
+        },
+        onCancel: () => opts.onError('Payment cancelled. Nothing was charged.'),
+        onError: () => opts.onError('Something went wrong with PayPal. Nothing was charged. Please try again.'),
+      });
+      if (btn.isEligible()) btn.render(el); else el.remove();
+    };
+    make(paypal.FUNDING.PAYPAL, box.querySelector('#ppPaypal'));
+    make(paypal.FUNDING.CARD, box.querySelector('#ppCard'));
   }
 
   async function orderPage(ref, email) {
@@ -529,12 +637,11 @@
     const payUrl = `https://www.paypal.me/${encodeURIComponent(handle)}/${Number(data.total).toFixed(2)}USD`;
     const statusLabel = { awaiting_payment: 'Awaiting payment', paid: 'Paid · preparing', shipped: 'Shipped', completed: 'Delivered', cancelled: 'Cancelled' }[data.status] || data.status;
     const items = data.items.map(i => `<div class="kv"><span>${esc(i.name)}${i.version ? ` · ${i.version === 'player' ? 'Player' : 'Fan'} version` : ''} × ${i.qty} (${esc(i.size)})${i.patch ? ' · ' + esc(i.patch) + ' patch' : ''}${i.personalization ? ' · “' + esc(i.personalization) + '”' : ''}</span><b>${money(i.unit_price * i.qty)}</b></div>`).join('');
-    app.innerHTML = `<div class="wrap" style="max-width:680px"><div class="page-title"><h1>${data.status === 'awaiting_payment' ? 'Almost done' : 'Your order'}</h1></div>
+    app.innerHTML = `<div class="wrap" style="max-width:680px"><div class="page-title"><h1>${data.status === 'awaiting_payment' ? 'Almost done' : data.status === 'paid' ? 'Payment received ✓' : 'Your order'}</h1></div>
       <div class="box" style="margin:16px 0 40px">
-        ${data.status === 'awaiting_payment' ? `<div class="hint">Send this amount on PayPal</div><div class="pay-amount">${money(data.total)}</div>
-        <p style="line-height:1.5">${esc(s.payment_instructions)}</p>
-        <a class="btn block green" href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ${money(data.total)} with PayPal</a>
-        <p class="hint" style="margin-top:10px">Put <b>${esc(data.ref)}</b> in the PayPal note so we can match your payment.</p>` : ''}
+        ${data.status === 'awaiting_payment' ? `<div class="hint">Amount to pay</div><div class="pay-amount">${money(data.total)}</div>
+        <div id="orderPay"><div class="pay-box"><div class="pay-loading"><span></span><span></span></div></div></div>
+        <p class="err" id="orderPayErr" role="alert"></p>` : ''}
         <div class="kv"><span>Order</span><b>${esc(data.ref)}</b></div>
         <div class="kv"><span>Status</span><span class="status">${esc(statusLabel)}</span></div>
         ${data.tracking ? `<div class="kv"><span>Tracking</span><b>${esc(data.tracking)}</b></div>` : ''}
@@ -542,6 +649,23 @@
         <div class="kv"><span>Shipping</span><b>Free</b></div>
         <div class="kv" style="font-weight:800;font-size:18px"><span>Total</span><span>${money(data.total)}</span></div>
       </div></div>`;
+    if (data.status !== 'awaiting_payment') return;
+    const slot = document.getElementById('orderPay');
+    const cfg = await paypalConfig();
+    if (!document.body.contains(slot)) return;
+    if (!cfg) { // not set up: the PayPal.Me link
+      slot.innerHTML = `<p style="line-height:1.5">${esc(s.payment_instructions)}</p>
+        <a class="btn block green" href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ${money(data.total)} with PayPal</a>
+        <p class="hint" style="margin-top:10px">Put <b>${esc(data.ref)}</b> in the PayPal note so we can match your payment.</p>`;
+      return;
+    }
+    const box = slot.firstElementChild;
+    mountPayPal(box, cfg, {
+      validate: () => true,
+      getOrder: async () => ({ ref: data.ref, email }),
+      onPaid: () => orderPage(ref, email),
+      onError: (msg) => { document.getElementById('orderPayErr').textContent = msg; },
+    });
   }
   function trackPage() {
     let last = {}; try { last = JSON.parse(sessionStorage.getItem('jk_last_order')) || {}; } catch (_) {}

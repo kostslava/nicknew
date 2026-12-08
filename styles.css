@@ -338,3 +338,17 @@ dialog.zoom button{position:absolute;top:-14px;right:-14px;width:40px;height:40p
 .co-sum-body .summary .total{border-top:2px solid #0E4D2E}
 .free{color:#1d7a46}
 @media (prefers-reduced-motion: no-preference){.co-sum-box[open] .co-sum-body{animation:pageIn .3s cubic-bezier(.2,.7,.3,1)}}
+
+/* PayPal checkout */
+.pay-box{position:relative;min-height:60px}
+.pay-btns{display:flex;flex-direction:column;gap:10px}
+.pay-btns>div{min-height:50px}
+.pay-note{margin:10px 2px 0;font-size:13px;color:#5f7567;line-height:1.45}
+.pay-test{margin:0 0 10px;padding:8px 12px;border-radius:12px;background:#FFF4C7;color:#6b5300;font-size:13px;font-weight:700}
+.pay-loading{display:flex;flex-direction:column;gap:10px}
+.pay-loading span{height:50px;border-radius:999px;background:linear-gradient(90deg,#EEF2EE 0%,#F7F9F6 50%,#EEF2EE 100%);background-size:200% 100%;animation:shimmer 1.2s linear infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+.pay-box.paying::after{content:"Confirming payment…";position:absolute;inset:-6px;display:grid;place-items:center;background:rgba(255,255,255,.88);border-radius:18px;font-weight:800;color:#0E4D2E;z-index:5}
+#orderPay{margin:4px 0 14px}
+#orderPayErr:empty{display:none}
+.co-btn[hidden],[hidden]{display:none!important}
