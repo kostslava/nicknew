@@ -25,11 +25,11 @@ Setup (once):
 1. **Use a PayPal Business account** signed up with `jerseykingdomsoccer@gmail.com`, with the business name set to *Jersey Kingdom*. Customers see that name, not a personal one, and refunds are made from this account.
 2. Go to [developer.paypal.com](https://developer.paypal.com) → *Apps & Credentials*, log in with that account and create an app. Start in **Sandbox** (test mode).
 3. In Supabase → *Edge Functions* → *Secrets*, add:
-   - `PAYPAL_CLIENT_ID`: the app's Client ID
-   - `PAYPAL_CLIENT_SECRET`: the app's Secret (never put this in the site code)
-   - `PAYPAL_ENV`: `sandbox` while testing, `live` when ready
-4. Admin → Settings shows whether PayPal checkout is connected. In sandbox the checkout shows a "Test mode" banner; pay with a sandbox buyer account from the PayPal developer dashboard.
-5. To go live: switch the PayPal developer dashboard to **Live**, copy the live Client ID and Secret into the same secrets, and set `PAYPAL_ENV` to `live`.
+   - `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET`: the **sandbox** app's Client ID and Secret (test mode)
+   - `LIVE_PAYPAL_CLIENT_ID` and `LIVE_PAYPAL_CLIENT_SECRET`: the **live** app's Client ID and Secret (real money)
+   - Never put a Secret in the site code.
+4. Which keys are used: **live** whenever the live keys are present, otherwise sandbox. To force one, add `PAYPAL_ENV` = `sandbox` or `live`.
+5. Admin → Settings shows whether PayPal checkout is connected and in which mode. In sandbox the checkout shows a "Test mode" banner; pay with a sandbox buyer account from the PayPal developer dashboard.
 
 Refunds: open the payment in the PayPal business account (Activity) and press *Refund*. Each paid order in admin shows the PayPal transaction ID to search for.
 

@@ -673,9 +673,9 @@
     sb.functions.invoke('paypal', { body: { action: 'config' } }).then(({ data }) => {
       const el = document.getElementById('ppStatus'); if (!el) return;
       el.innerHTML = data && data.client_id
-        ? (data.env === 'live' ? '✓ Connected. Customers pay with PayPal or card.' : '✓ Connected in <b>test mode</b> (sandbox). No real money is taken; switch PAYPAL_ENV to live when ready.')
+        ? (data.env === 'live' ? '✓ Connected. Customers pay with PayPal or card.' : '✓ Connected in <b>test mode</b> (sandbox). No real money is taken. Add LIVE_PAYPAL_CLIENT_ID and LIVE_PAYPAL_CLIENT_SECRET in Supabase to go live.')
         : data && data.problem === 'rejected'
-          ? `⚠ PayPal rejected the keys (${data.env}). Check PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are from the same app and the same mode as PAYPAL_ENV. Customers get the PayPal.Me link until this is fixed.`
+          ? `⚠ PayPal rejected the keys (${data.env}). Check the Client ID and Secret are from the same PayPal app (${data.env === 'live' ? 'LIVE_PAYPAL_CLIENT_ID / LIVE_PAYPAL_CLIENT_SECRET, from the Live tab' : 'PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET, from the Sandbox tab'}). Customers get the PayPal.Me link until this is fixed.`
           : 'Not set up. Customers get the PayPal.Me link instead. See README → PayPal checkout.';
     }).catch(() => { const el = document.getElementById('ppStatus'); if (el) el.textContent = 'Could not check.'; });
     app.innerHTML = tabs('settings') + `<h1 style="margin-bottom:14px">Settings</h1>

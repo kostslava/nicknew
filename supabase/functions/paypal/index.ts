@@ -6,7 +6,9 @@
 //   capture → take the payment after the customer approves it, check the amount, mark our order paid
 //
 // Secrets (Supabase dashboard → Edge Functions → Secrets):
-//   PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PAYPAL_ENV ("sandbox" or "live")
+//   PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET             sandbox (test) keys
+//   LIVE_PAYPAL_CLIENT_ID, LIVE_PAYPAL_CLIENT_SECRET   live keys (real money)
+//   PAYPAL_ENV (optional) "live" or "sandbox". If not set: live when live keys exist, otherwise sandbox.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase automatically.
 //
 // Deployed with verify_jwt = false: the site uses a publishable key (not a JWT), and every action is
@@ -17,9 +19,14 @@ const BRAND = 'Jersey Kingdom';
 const DESCRIPTOR = 'JERSEYKINGDOM'; // shows on card statements (PayPal adds its own prefix)
 
 // .trim(): pasted secrets often carry a stray space or newline, which PayPal rejects.
-const CLIENT_ID = (Deno.env.get('PAYPAL_CLIENT_ID') ?? '').trim();
-const SECRET = (Deno.env.get('PAYPAL_CLIENT_SECRET') ?? '').trim();
-const ENV = (Deno.env.get('PAYPAL_ENV') ?? 'sandbox').trim().toLowerCase() === 'live' ? 'live' : 'sandbox';
+const env = (name: string) => (Deno.env.get(name) ?? '').trim();
+// Live keys may be saved as LIVE_PAYPAL_… or live_PAYPAL_….
+const liveEnv = (name: string) => env(`LIVE_${name}`) || env(`live_${name}`);
+const HAS_LIVE = !!(liveEnv('PAYPAL_CLIENT_ID') && liveEnv('PAYPAL_CLIENT_SECRET'));
+const MODE = env('PAYPAL_ENV').toLowerCase();
+const ENV: 'live' | 'sandbox' = MODE === 'live' || MODE === 'sandbox' ? MODE : HAS_LIVE ? 'live' : 'sandbox';
+const CLIENT_ID = ENV === 'live' ? liveEnv('PAYPAL_CLIENT_ID') : env('PAYPAL_CLIENT_ID');
+const SECRET = ENV === 'live' ? liveEnv('PAYPAL_CLIENT_SECRET') : env('PAYPAL_CLIENT_SECRET');
 const API = ENV === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -82,10 +89,11 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return fail('Bad request'); }
 
   if (body.action === 'config') {
-    if (!CLIENT_ID || !SECRET) return json({ client_id: null, env: ENV, problem: 'missing' });
+    const info = { env: ENV, live_keys_found: HAS_LIVE }; // yes/no only, never the keys
+    if (!CLIENT_ID || !SECRET) return json({ client_id: null, ...info, problem: 'missing' });
     // Only offer the PayPal buttons if PayPal accepts our keys; otherwise the site falls back to the PayPal.Me link.
-    try { await token(); } catch (e) { console.error(e); return json({ client_id: null, env: ENV, problem: 'rejected' }); }
-    return json({ client_id: CLIENT_ID, env: ENV });
+    try { await token(); } catch (e) { console.error(e); return json({ client_id: null, ...info, problem: 'rejected' }); }
+    return json({ client_id: CLIENT_ID, ...info });
   }
   if (!CLIENT_ID || !SECRET) return fail('PayPal checkout is not set up yet.', 503);
 
