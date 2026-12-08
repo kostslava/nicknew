@@ -1,8 +1,6 @@
 // Jersey Kingdom storefront.
 (function () {
   const { sb, esc, money, productVisual, toast, CATEGORIES } = window.JK;
-  const T = window.JK_THEME || '3';
-  const base = '/' + T;               // keeps the chosen design while browsing
   const CART_KEY = 'jk_cart_v2';
 
   let products = [];
@@ -49,7 +47,7 @@
     const params = new URLSearchParams(query || '');
     return { parts, params };
   }
-  const link = (hash) => `${base}#/${hash}`;
+  const link = (hash) => `/#/${hash}`;
 
   // ---------- chrome ----------
   const ICONS = {
@@ -58,14 +56,9 @@
     box: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-4 9 4-9 4-9-4Z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>'
   };
   function logoHTML() {
-    if (T === '3') return `<a class="logo" href="${link('')}">jersey<b>kingdom</b></a>`;
-    if (T === '1') return `<a class="logo" href="${link('')}">Jersey Kingdom</a>`;
-    return `<a class="logo" href="${link('')}"><span class="logo-mark">JK</span>JERSEY KINGDOM</a>`;
+    return `<a class="logo" href="${link('')}">jersey<b>kingdom</b></a>`;
   }
   function renderHeader() {
-    const s = settings || {};
-    document.getElementById('topbar').innerHTML = T === '1'
-      ? `<div class="topbar"><div class="wrap"><span>Free shipping worldwide</span><span class="hot">Arrives in ${esc(s.delivery_estimate || '10–20 days')}</span></div></div>` : '';
     const n = cartCount();
     document.getElementById('header').innerHTML = `<div class="hdr"><div class="wrap">
       ${logoHTML()}
@@ -79,7 +72,7 @@
   }
   function renderFooter() {
     const s = settings || {};
-    const big = T === '3' ? 'jersey<b>kingdom</b>' : T === '1' ? 'Jersey<br>Kingdom' : 'Jersey Kingdom';
+    const big = 'jersey<b>kingdom</b>';
     document.getElementById('footer').innerHTML = `<div class="ftr"><div class="wrap ftr-grid">
       <div><div class="big">${big}</div><p class="hint" style="margin-top:10px">${s.contact_email ? 'Questions? <a href="mailto:' + esc(s.contact_email) + '">' + esc(s.contact_email) + '</a>' : ''}</p></div>
       <nav aria-label="Help">
@@ -87,9 +80,7 @@
         <a href="${link('info/sizes')}">Size guide</a><a href="${link('track')}">Track order</a>
         <a href="${link('info/contact')}">Contact</a><a href="${link('info/privacy')}">Privacy</a>
       </nav>
-      <div><div class="hint" style="margin-bottom:8px">Design</div><div class="design-switch">
-        ${['1', '2', '3'].map(d => `<a href="/${d}${location.hash}" class="${d === T ? 'on' : ''}" aria-label="Design ${d}"><span>${d}</span></a>`).join('')}
-      </div><p class="hint" style="margin-top:14px">© ${new Date().getFullYear()} Jersey Kingdom</p></div>
+      <div><p class="hint">© ${new Date().getFullYear()} Jersey Kingdom</p></div>
     </div></div>`;
   }
 
@@ -105,13 +96,11 @@
       <div class="card-img">${tagFor(p)}${productVisual(p, 150)}</div>
       <div class="card-body">
         <div class="card-meta">${meta}</div>
-        <div class="card-row"><span class="nm">${esc(p.name)}</span>${T === '2'
-          ? `<span class="card-foot"><span>${money(p.price)}</span><span class="card-cta">VIEW DETAILS ↗</span></span>`
-          : `<span>${money(p.price)}</span>`}</div>
+        <div class="card-row"><span class="nm">${esc(p.name)}</span><span>${money(p.price)}</span></div>
       </div></a>`;
   }
   function pills(active, q) {
-    const items = [['', T === '3' ? 'Everything' : 'All']].concat(CATEGORIES.filter(([k]) => products.some(p => p.category === k)));
+    const items = [['', 'Everything']].concat(CATEGORIES.filter(([k]) => products.some(p => p.category === k)));
     return `<nav class="pills" aria-label="Collections">${items.map(([k, label]) =>
       `<a class="pill ${active === k ? 'on' : ''}" href="${link('shop' + (k ? '?c=' + k : ''))}">${esc(label)}</a>`).join('')}</nav>`;
   }
@@ -122,23 +111,14 @@
   function trust() {
     const s = settings || {};
     const rd = s.return_days ? `${s.return_days} days` : '—';
-    if (T === '1') return `<section class="trust wrap"><div><b>FREE</b><span>Shipping on every order</span></div><div><b>${esc(s.delivery_estimate || '')}</b><span>Delivery, tracked</span></div><div><b>${esc(rd).toUpperCase()}</b><span>Returns on unworn shirts</span></div></section>`;
-    if (T === '2') return `<section class="trust"><div><b>Free shipping</b><span>On every order</span></div><div><b>${esc(s.delivery_estimate || '')}</b><span>Tracked delivery</span></div><div><b>${esc(rd)}</b><span>Returns, unworn</span></div></section>`;
     return `<section class="trust"><div><b>Free shipping</b><span>Every order</span></div><div><b>Arrives in</b><span>${esc(s.delivery_estimate || '')}, tracked</span></div><div><b>Returns</b><span>${esc(rd)}, unworn</span></div></section>`;
   }
   function promo() {
     const s = settings || {};
     const extras = `Name and number +${money(s.personalization_price)}. Patch +${money(s.patch_price)}. Printed to order, so custom shirts are final sale.`;
-    if (T === '1') return `<section class="promo"><div class="promo-k">Personalisation</div><div style="display:flex;align-items:center;gap:18px"><div class="num">10</div><div><div class="display" style="font-size:28px;line-height:1">Your name.<br>Your number.</div></div></div><p class="hint" style="margin:0;color:#bbb;opacity:1">${extras}</p><a class="btn" href="${link('shop')}">Build your shirt</a></section>`;
-    if (T === '2') return `<section class="promo"><div class="promo-k">Make it yours</div><h3 style="margin:0;font-size:24px;letter-spacing:-.05em">Patches + personalisation</h3><p style="margin:0;color:#bbb;font-size:14px">${extras}</p><a class="btn" href="${link('shop')}">Customise a shirt</a></section>`;
     return `<section class="promo"><h3>Put your name on it.</h3><p style="margin:0;font-size:15px;line-height:1.45">${extras}</p><a class="btn" href="${link('shop')}">Customise a shirt</a></section>`;
   }
   function hero() {
-    if (T === '1') return `<section class="hero"><div class="wrap"><div class="hero-top"><span>Season 25/26</span><span style="color:#E10600">● New kits in</span></div>
-      <h1>Wear<br>the<br><em>match.</em></h1>
-      <p>Home, away and retro shirts. Your name and number on the back, if you want it.</p>
-      <div class="hero-actions"><a class="btn" href="${link('shop')}">Shop shirts</a><a class="btn alt" href="${link('shop?c=retro')}">Retro</a></div></div></section>`;
-    if (T === '2') return `<section class="hero"><div class="wrap"><h1>Top picks</h1></div></section>`;
     return `<section class="hero"><div class="wrap"><div class="hero-top">New season, new shirts</div>
       <h1>Kits for the real ones</h1>
       <p>Home, away and retro shirts from clubs with real terraces. Custom number + name</p>
@@ -149,7 +129,7 @@
   function homePage() {
     const featured = products.filter(p => p.featured);
     const list = (featured.length ? featured : products).slice(0, 8);
-    const title = T === '1' ? "This week's lineup" : T === '2' ? '' : 'On the terrace';
+    const title = 'On the terrace';
     const body = `<div class="wrap">
       <section class="section">
         ${title ? `<div class="section-head"><h2>${title}</h2><a href="${link('shop')}">See all</a></div>` : ''}
@@ -159,7 +139,7 @@
       ${promo()}
       ${trust()}
     </div>`;
-    return hero() + (T === '3' ? `<div class="shop-sheet">${body}</div>` : body);
+    return hero() + `<div class="shop-sheet">${body}</div>`;
   }
   function shopPage(params) {
     const c = params.get('c') || '';
@@ -200,7 +180,7 @@
         <div class="opt-label"><span>Quantity</span></div>
         <div class="qty"><button data-qty="-1" aria-label="Less">−</button><span id="qtyV">1</span><button data-qty="1" aria-label="More">+</button></div>
         <p class="err" id="pdpErr" style="min-height:20px;margin:14px 0 6px"></p>
-        <button class="btn block ${T === '3' ? 'green' : ''}" id="addBtn">Add to cart · ${money(p.price)}</button>
+        <button class="btn block green" id="addBtn">Add to cart · ${money(p.price)}</button>
         <div class="perks">
           <div><b>Shipping</b><span>Free · arrives in ${esc(s.delivery_estimate)}</span></div>
           <div><b>Returns</b><span>${s.return_days} days on unworn, non-custom shirts</span></div>
@@ -256,11 +236,11 @@
   }
   function cartPage() {
     const lines = cartLines();
-    if (!lines.length) return `<div class="wrap"><div class="page-title"><h1>Your cart</h1></div><div class="section"><div class="empty"><strong>Your cart is empty.</strong><br><br><a class="btn ${T === '3' ? 'green' : ''}" href="${link('shop')}">Shop shirts</a></div></div></div>`;
+    if (!lines.length) return `<div class="wrap"><div class="page-title"><h1>Your cart</h1></div><div class="section"><div class="empty"><strong>Your cart is empty.</strong><br><br><a class="btn green" href="${link('shop')}">Shop shirts</a></div></div></div>`;
     return `<div class="wrap" style="max-width:760px"><div class="page-title"><h1>Your cart</h1></div>
       <div id="lines">${linesHTML(true)}</div>
       <div class="summary"><div><span>Subtotal</span><b>${money(cartTotal())}</b></div><div><span>Shipping</span><b>Free</b></div><div class="total"><span>Total (USD)</span><span>${money(cartTotal())}</span></div></div>
-      <a class="btn block ${T === '3' ? 'green' : ''}" href="${link('checkout')}">Checkout</a>
+      <a class="btn block green" href="${link('checkout')}">Checkout</a>
       <p class="hint" style="text-align:center;margin:14px 0 40px">Arrives in ${esc(settings.delivery_estimate)}. Pay with PayPal after placing your order.</p></div>`;
   }
   function bindCart() {
@@ -288,7 +268,7 @@
           <div class="field full"><label for="note">Order note (optional)</label><textarea id="note" name="note"></textarea></div>
         </div>
         <p class="err" id="coErr" style="min-height:20px"></p>
-        <button class="btn block ${T === '3' ? 'green' : ''}" id="coBtn" type="submit">Place order · ${money(cartTotal())}</button>
+        <button class="btn block green" id="coBtn" type="submit">Place order · ${money(cartTotal())}</button>
         <p class="hint">After placing the order you'll get the exact amount and a PayPal link. We ship once payment is confirmed.</p>
       </form>
       <aside class="box"><h2 style="margin-top:0">Your order</h2>${linesHTML(false)}
@@ -328,7 +308,7 @@
       <div class="box" style="margin:16px 0 40px">
         ${data.status === 'awaiting_payment' ? `<div class="hint">Send this amount on PayPal</div><div class="pay-amount">${money(data.total)}</div>
         <p style="line-height:1.5">${esc(s.payment_instructions)}</p>
-        <a class="btn block ${T === '3' ? 'green' : ''}" href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ${money(data.total)} with PayPal</a>
+        <a class="btn block green" href="${esc(payUrl)}" target="_blank" rel="noopener noreferrer">Pay ${money(data.total)} with PayPal</a>
         <p class="hint" style="margin-top:10px">Put <b>${esc(data.ref)}</b> in the PayPal note so we can match your payment.</p>` : ''}
         <div class="kv"><span>Order</span><b>${esc(data.ref)}</b></div>
         <div class="kv"><span>Status</span><span class="status">${esc(statusLabel)}</span></div>
@@ -344,7 +324,7 @@
       <form id="trackForm" class="form-grid" style="grid-template-columns:1fr;margin:16px 0 50px">
         <div class="field"><label for="tref">Order reference</label><input id="tref" required placeholder="JK-XXXXXX" value="${esc(last.ref || '')}"></div>
         <div class="field"><label for="temail">Email used at checkout</label><input id="temail" type="email" required value="${esc(last.email || '')}"></div>
-        <button class="btn ${T === '3' ? 'green' : ''}" type="submit">Find order</button>
+        <button class="btn green" type="submit">Find order</button>
       </form></div>`;
   }
   function bindTrack() {

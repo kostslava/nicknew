@@ -1,9 +1,9 @@
 {
   "cleanUrls": true,
+  "redirects": [
+    { "source": "/:d(1|2|3)", "destination": "/", "permanent": true }
+  ],
   "rewrites": [
-    { "source": "/1", "destination": "/" },
-    { "source": "/2", "destination": "/" },
-    { "source": "/3", "destination": "/" },
     { "source": "/admin", "destination": "/admin.html" }
   ],
   "headers": [

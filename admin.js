@@ -7,6 +7,7 @@
   let session = null, isAdmin = false;
   let products = [], orders = [], settings = null, requests = [];
   let orderFilter = 'open', requestFilter = 'pending';
+  let dirtyCheck = null, lastHash = location.hash; // set by the product editor while it has unsaved changes
 
   const STATUSES = [['awaiting_payment', 'Awaiting payment'], ['paid', 'Paid'], ['shipped', 'Shipped'], ['completed', 'Completed'], ['cancelled', 'Cancelled']];
   const statusLabel = s => (STATUSES.find(x => x[0] === s) || [, s])[1];
@@ -29,33 +30,30 @@
       return;
     }
     await loadAll();
-    window.addEventListener('hashchange', render);
+    window.onhashchange = render;
     render();
   }
   function renderBar() {
     bar.innerHTML = session ? `<span class="muted" style="color:#9a9a9a">${esc(session.user.email)}</span><a href="/" target="_blank" rel="noopener">View store ↗</a><button class="btn small ghost" id="signOut">Sign out</button>` : `<a href="/">View store ↗</a>`;
     const so = document.getElementById('signOut'); if (so) so.onclick = () => sb.auth.signOut();
   }
-  function loginView(mode = 'in') {
+  function loginView() {
     app.innerHTML = `<div class="login panel">
-      <h2>${mode === 'in' ? 'Sign in' : 'Create your admin login'}</h2>
+      <h2>Sign in</h2>
       <form id="lf" class="form" style="grid-template-columns:1fr">
         <div class="field"><label for="le">Email</label><input id="le" type="email" required autocomplete="email"></div>
-        <div class="field"><label for="lp">Password</label><input id="lp" type="password" required minlength="8" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}"></div>
+        <div class="field"><label for="lp">Password</label><input id="lp" type="password" required autocomplete="current-password"></div>
         <p class="err" id="lerr"></p>
-        <button class="btn" type="submit">${mode === 'in' ? 'Sign in' : 'Create login'}</button>
+        <button class="btn" type="submit" id="lbtn">Sign in</button>
       </form>
-      <p class="hint" style="margin-top:14px">${mode === 'in' ? 'First time? <a href="#" id="sw">Create your login</a> with the email the owner added.' : 'Already set up? <a href="#" id="sw">Sign in</a>'}</p>
     </div>`;
-    document.getElementById('sw').onclick = e => { e.preventDefault(); loginView(mode === 'in' ? 'up' : 'in'); };
     document.getElementById('lf').onsubmit = async e => {
       e.preventDefault();
       const email = document.getElementById('le').value.trim(), password = document.getElementById('lp').value;
-      const err = document.getElementById('lerr'); err.textContent = '';
-      if (password.length < 8) { err.textContent = 'Use at least 8 characters.'; return; }
-      const res = mode === 'in' ? await sb.auth.signInWithPassword({ email, password }) : await sb.auth.signUp({ email, password });
-      if (res.error) { err.textContent = res.error.message; return; }
-      if (mode === 'up' && !res.data.session) { err.style.color = '#11602F'; err.textContent = 'Check your inbox to confirm the email, then sign in.'; }
+      const err = document.getElementById('lerr'), btn = document.getElementById('lbtn');
+      err.textContent = ''; btn.disabled = true; btn.textContent = 'Signing in…';
+      const res = await sb.auth.signInWithPassword({ email, password });
+      if (res.error) { err.textContent = res.error.message; btn.disabled = false; btn.textContent = 'Sign in'; }
     };
   }
 
@@ -80,6 +78,10 @@
       .map(([k, l, n]) => `<a class="tab ${active === k ? 'on' : ''}" href="#${k}">${l}${n !== null ? `<span class="n">${n}</span>` : ''}</a>`).join('')}</nav>`;
   }
   function render() {
+    if (dirtyCheck && location.hash !== lastHash && dirtyCheck() && !confirm('You have unsaved changes. Leave without saving?')) {
+      history.replaceState(null, '', lastHash || '#products'); return;
+    }
+    dirtyCheck = null; lastHash = location.hash;
     const [view, id] = location.hash.replace(/^#/, '').split('/');
     if (view === 'orders') return ordersView();
     if (view === 'settings') return settingsView();
@@ -88,12 +90,16 @@
     return productsView();
   }
   function thumb(p) { return `<div class="thumb">${p.images && p.images.length ? `<img src="${esc(p.images[0])}" alt="">` : shirtSVG(p, 60)}</div>`; }
+  const catLabel = k => (CATEGORIES.find(c => c[0] === k) || [, k])[1];
   function productsView() {
-    app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:14px"><h1>Products</h1><a class="btn" href="#products/new">+ Add product</a></div>
-      <div class="list">${products.length ? products.map(p => `<div class="prod ${p.active ? '' : 'off'}">
-        ${thumb(p)}
+    app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:6px"><h1>Products</h1><a class="btn" href="#products/new">+ Add product</a></div>
+      <p class="hint" style="margin:0 0 14px">The store shows products in this order. Use the arrows to move them.</p>
+      <div class="list">${products.length ? products.map((p, i) => `<div class="prod ${p.active ? '' : 'off'}">
+        <div class="order-btns"><button type="button" class="mv" data-mv="${p.id}" data-d="-1" aria-label="Move ${esc(p.name)} up" ${i === 0 ? 'disabled' : ''}>▲</button><button type="button" class="mv" data-mv="${p.id}" data-d="1" aria-label="Move ${esc(p.name)} down" ${i === products.length - 1 ? 'disabled' : ''}>▼</button></div>
+        <a class="prod-link" href="#products/${p.id}">${thumb(p)}
         <div><strong>${esc(p.name)}${p.active ? '' : '<span class="badge hidden">Hidden</span>'}${p.featured ? '<span class="badge feat">Featured</span>' : ''}</strong>
-        <small>${esc(p.subtitle)} · ${esc((CATEGORIES.find(c => c[0] === p.category) || [, p.category])[1])} · ${p.fit === 'player' ? 'Player fit' : 'Fan fit'} · ${money(p.price)} · ${(p.images || []).length} photo(s)</small></div>
+        <small>${[p.subtitle, catLabel(p.category), p.fit === 'player' ? 'Player fit' : 'Fan fit'].filter(Boolean).map(esc).join(' · ')}</small>
+        <small>${money(p.price)} · ${(p.sizes || []).map(esc).join(' ') || 'no sizes'} · ${(p.images || []).length} photo${(p.images || []).length === 1 ? '' : 's'}</small></div></a>
         <div class="row"><button class="btn small ghost" data-toggle="${p.id}">${p.active ? 'Hide' : 'Show'}</button><a class="btn small" href="#products/${p.id}">Edit</a></div>
       </div>`).join('') : '<div class="panel muted">No products yet. Add your first one.</div>'}</div>`;
     app.querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => {
@@ -103,6 +109,20 @@
       if (error) { toast(error.message); b.disabled = false; return; }
       Object.assign(p, data); toast(p.active ? 'Now visible in the store' : 'Hidden from the store'); productsView();
     });
+    app.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => moveProduct(b.dataset.mv, +b.dataset.d));
+  }
+  // Swap a product with its neighbour, then renumber `sort` 0..n so the order is explicit and stable.
+  async function moveProduct(id, dir) {
+    const i = products.findIndex(p => p.id === id), j = i + dir;
+    if (i < 0 || j < 0 || j >= products.length) return;
+    const next = [...products];
+    [next[i], next[j]] = [next[j], next[i]];
+    const changed = next.map((p, k) => [p, k]).filter(([p, k]) => p.sort !== k);
+    changed.forEach(([p, k]) => { p.sort = k; });
+    products = next; productsView();
+    const results = await Promise.all(changed.map(([p, k]) => sb.from('products').update({ sort: k }).eq('id', p.id)));
+    const bad = results.find(r => r.error);
+    if (bad) { toast('Could not save the new order: ' + bad.error.message); await loadAll(); productsView(); }
   }
 
   function uuid() {
@@ -126,56 +146,206 @@
     });
   }
 
+  // ---------- sizes ----------
+  const SIZE_GROUPS = [
+    ['Adult', ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL']],
+    ['Kids', ['4Y', '6Y', '8Y', '10Y', '12Y', '14Y']]
+  ];
+  const KNOWN_SIZES = SIZE_GROUPS.flatMap(g => g[1]);
+  // Order sizes the way a shopper reads them: the standard chips in chart order, then any custom ones.
+  function sortSizes(list) {
+    const known = KNOWN_SIZES.filter(s => list.includes(s));
+    const custom = list.filter(s => !KNOWN_SIZES.includes(s));
+    // TODO(human): decide how custom sizes are ordered. Right now they keep the order they were typed in.
+    return known.concat(custom);
+  }
+
+  // Type a value and press Enter (or comma) to add it as a chip; ✕ or Backspace removes one.
+  function chipInput(root, values, { placeholder = 'Type and press Enter', max = 20, normalize = s => s, onChange = () => {} } = {}) {
+    let list = [...values];
+    root.classList.add('chips');
+    const emit = () => onChange(list);
+    function add(raw) {
+      raw.split(',').map(s => normalize(s.trim())).filter(Boolean).forEach(v => { if (!list.includes(v) && list.length < max) list.push(v); });
+    }
+    function draw(focus) {
+      root.innerHTML = list.map((v, i) => `<span class="chip">${esc(v)}<button type="button" data-i="${i}" aria-label="Remove ${esc(v)}">✕</button></span>`).join('')
+        + `<input type="text" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">`;
+      const inp = root.querySelector('input');
+      root.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { list.splice(+b.dataset.i, 1); emit(); draw(true); });
+      inp.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ',') {
+          e.preventDefault();
+          if (inp.value.trim()) { add(inp.value); emit(); draw(true); }
+        } else if (e.key === 'Backspace' && !inp.value && list.length) { list.pop(); emit(); draw(true); }
+      };
+      inp.onblur = () => { if (inp.value.trim()) { add(inp.value); emit(); draw(false); } };
+      if (focus) inp.focus();
+    }
+    root.onclick = e => { if (e.target === root) root.querySelector('input').focus(); };
+    draw(false);
+    return { get: () => [...list], set(v) { list = [...v]; draw(false); } };
+  }
+
+  // ---------- product editor ----------
   function productEditor(id) {
     const existing = id ? products.find(p => p.id === id) : null;
     if (id && !existing) { location.hash = '#products'; return; }
-    const p = existing ? { ...existing, images: [...(existing.images || [])] } : {
+    const p = existing ? { ...existing, images: [...(existing.images || [])], sizes: [...(existing.sizes || [])] } : {
       id: uuid(), name: '', subtitle: '', category: 'home', fit: 'fan', price: 65, description: '', images: [],
-      sizes: ['S', 'M', 'L', 'XL', 'XXL'], color: '#1F4FA3', accent: '#FFFFFF', active: true, featured: false, sort: 0
+      sizes: ['S', 'M', 'L', 'XL', 'XXL'], color: '#1F4FA3', accent: '#FFFFFF', active: true, featured: false
     };
-    const opt = (list, v) => list.map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${l}</option>`).join('');
-    app.innerHTML = tabs('products') + `<div class="spread" style="margin-bottom:14px"><h1>${existing ? 'Edit product' : 'New product'}</h1><a class="btn ghost" href="#products">← Back</a></div>
-      <form id="pf" class="panel form">
-        <div class="field full"><label for="f_name">Name</label><input id="f_name" required maxlength="80" value="${esc(p.name)}" placeholder="Westbridge Home"></div>
-        <div class="field"><label for="f_subtitle">Subtitle</label><input id="f_subtitle" maxlength="60" value="${esc(p.subtitle)}" placeholder="Home 25/26"></div>
-        <div class="field"><label for="f_price">Price (USD)</label><input id="f_price" type="number" min="0" step="0.01" required value="${Number(p.price)}"></div>
-        <div class="field"><label for="f_category">Collection</label><select id="f_category">${opt(CATEGORIES, p.category)}</select></div>
-        <div class="field"><label for="f_fit">Fit</label><select id="f_fit">${opt(FITS, p.fit)}</select></div>
-        <div class="field full"><label for="f_description">Description</label><textarea id="f_description" maxlength="1500" placeholder="Fabric, fit, details">${esc(p.description)}</textarea></div>
-        <div class="field"><label for="f_sizes">Sizes (comma separated)</label><input id="f_sizes" value="${esc((p.sizes || []).join(', '))}"></div>
-        <div class="field"><label for="f_sort">Sort order (lower shows first)</label><input id="f_sort" type="number" step="1" value="${Number(p.sort) || 0}"></div>
-        <div class="field full"><label>Photos <span class="hint">· first photo is the cover · up to 8</span></label>
-          <div class="photos" id="photos"></div>
-          <input id="f_files" type="file" accept="image/*" multiple hidden>
+    const seg = (name, list, v) => `<div class="seg" role="radiogroup">${list.map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}" ${k === v ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>`;
+    const picked = new Set(p.sizes.filter(s => KNOWN_SIZES.includes(s)));
+    const sizeRows = () => SIZE_GROUPS.map(([label, list]) => `<div class="size-row"><span class="size-lbl">${label}</span><div class="size-chips">${list.map(s => `<button type="button" class="size ${picked.has(s) ? 'on' : ''}" data-size="${s}" aria-pressed="${picked.has(s)}">${s}</button>`).join('')}</div>
+      <button type="button" class="linkbtn" data-all="${label}">${list.every(s => picked.has(s)) ? 'Clear' : 'All'}</button></div>`).join('');
+
+    app.innerHTML = tabs('products') + `<div class="ed-head"><a class="back" href="#products">← Products</a><h1>${existing ? esc(existing.name) : 'New product'}</h1></div>
+      <form id="pf" class="editor" novalidate>
+        <div class="ed-main">
+          <section class="panel">
+            <h2>Details</h2>
+            <div class="field"><label for="f_name">Name</label><input id="f_name" maxlength="80" value="${esc(p.name)}" placeholder="e.g. Westbridge Home Shirt" autocomplete="off"></div>
+            <div class="field"><label for="f_subtitle">Season or tagline <span class="hint">optional</span></label><input id="f_subtitle" maxlength="60" value="${esc(p.subtitle)}" placeholder="e.g. Home 25/26" autocomplete="off"></div>
+            <div class="field"><label for="f_description">Description <span class="hint" id="descCount"></span></label><textarea id="f_description" maxlength="1500" rows="5" placeholder="Fabric, fit, badge, anything a buyer should know">${esc(p.description)}</textarea></div>
+          </section>
+          <section class="panel">
+            <div class="spread"><h2>Photos</h2><span class="hint" id="phCount"></span></div>
+            <p class="hint sub">Drag photos to reorder, or drop new ones here. The first photo is the cover.</p>
+            <div class="photos" id="photos"></div>
+            <input id="f_files" type="file" accept="image/*" multiple hidden>
+          </section>
+          <section class="panel" id="sizesPanel">
+            <h2>Sizes</h2>
+            <p class="hint sub">Tap the sizes this shirt comes in.</p>
+            <div id="sizeRows">${sizeRows()}</div>
+            <div class="size-row"><span class="size-lbl">Other</span><div id="f_other" class="grow"></div></div>
+          </section>
         </div>
-        <div class="field"><label for="f_color">Placeholder colour <span class="hint">(used until photos are added)</span></label><input id="f_color" type="color" value="${esc(p.color)}"></div>
-        <div class="field"><label for="f_accent">Placeholder trim</label><input id="f_accent" type="color" value="${esc(p.accent)}"></div>
-        <label class="check"><input type="checkbox" id="f_active" ${p.active ? 'checked' : ''}> Visible in the store</label>
-        <label class="check"><input type="checkbox" id="f_featured" ${p.featured ? 'checked' : ''}> Featured on the homepage</label>
-        <p class="err full" id="perr"></p>
-        <div class="row full" style="justify-content:space-between">
-          ${existing ? '<button class="btn danger" type="button" id="del">Delete product</button>' : '<span></span>'}
+        <aside class="ed-side">
+          <section class="panel">
+            <h2>In the store</h2>
+            <div class="preview" id="preview"></div>
+            <label class="switch"><input type="checkbox" id="f_active" ${p.active ? 'checked' : ''}><span class="track"></span><span><b>Visible</b><small>Shoppers can see and buy it</small></span></label>
+            <label class="switch"><input type="checkbox" id="f_featured" ${p.featured ? 'checked' : ''}><span class="track"></span><span><b>Featured</b><small>Shown on the homepage</small></span></label>
+          </section>
+          <section class="panel">
+            <h2>Price and type</h2>
+            <div class="field"><label for="f_price">Price</label><div class="money"><span>$</span><input id="f_price" type="number" inputmode="decimal" min="0" step="0.01" value="${Number(p.price)}"><span class="cur">USD</span></div></div>
+            <div class="field"><span class="lbl">Collection</span>${seg('cat', CATEGORIES, p.category)}</div>
+            <div class="field"><span class="lbl">Fit</span>${seg('fit', FITS, p.fit)}</div>
+          </section>
+          <section class="panel" id="phPanel">
+            <h2>Placeholder shirt</h2>
+            <p class="hint sub" id="phNote"></p>
+            <div class="swatches">
+              <label class="swatch"><input id="f_color" type="color" value="${esc(p.color)}"><span>Shirt colour</span></label>
+              <label class="swatch"><input id="f_accent" type="color" value="${esc(p.accent)}"><span>Trim colour</span></label>
+            </div>
+          </section>
+          ${existing ? '<button class="btn danger block" type="button" id="del">Delete product</button>' : ''}
+        </aside>
+        <div class="savebar">
+          <p class="err" id="perr" role="alert"></p>
+          <span class="hint" id="dirty"></span>
+          <a class="btn ghost" href="#products">Cancel</a>
           <button class="btn" type="submit" id="save">${existing ? 'Save changes' : 'Create product'}</button>
         </div>
       </form>`;
 
-    const photosEl = document.getElementById('photos');
-    const files = document.getElementById('f_files');
-    let uploading = 0;
-    function drawPhotos() {
-      photosEl.innerHTML = p.images.map((src, i) => `<div class="photo ${i === 0 ? 'cover' : ''}"><img src="${esc(src)}" alt="Photo ${i + 1}">
-        <div class="ctl"><button type="button" data-l="${i}" aria-label="Move left" ${i === 0 ? 'disabled' : ''}>←</button><button type="button" data-x="${i}" aria-label="Remove photo">✕</button><button type="button" data-r="${i}" aria-label="Move right" ${i === p.images.length - 1 ? 'disabled' : ''}>→</button></div></div>`).join('')
-        + (p.images.length < 8 ? `<button type="button" class="upload" id="addPh">${uploading ? `Uploading ${uploading}…` : '+ Add photos'}</button>` : '');
-      photosEl.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { p.images.splice(+b.dataset.x, 1); drawPhotos(); });
-      photosEl.querySelectorAll('[data-l]').forEach(b => b.onclick = () => { const i = +b.dataset.l; [p.images[i - 1], p.images[i]] = [p.images[i], p.images[i - 1]]; drawPhotos(); });
-      photosEl.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { const i = +b.dataset.r; [p.images[i + 1], p.images[i]] = [p.images[i], p.images[i + 1]]; drawPhotos(); });
-      const add = document.getElementById('addPh'); if (add) add.onclick = () => files.click();
+    const $ = id => document.getElementById(id);
+    const form = $('pf'), photosEl = $('photos'), files = $('f_files');
+    const other = chipInput($('f_other'), p.sizes.filter(s => !KNOWN_SIZES.includes(s)), {
+      placeholder: 'Add a size, e.g. 5XL', max: 12, normalize: s => s.toUpperCase().slice(0, 8),
+      onChange(list) {
+        // Typing a standard size here just switches its chip on.
+        const known = list.filter(s => KNOWN_SIZES.includes(s));
+        if (known.length) { known.forEach(s => picked.add(s)); other.set(list.filter(s => !KNOWN_SIZES.includes(s))); drawSizes(); }
+        changed();
+      }
+    });
+    let uploading = 0, dragFrom = null;
+
+    const collect = () => ({
+      name: $('f_name').value.trim(), subtitle: $('f_subtitle').value.trim(), description: $('f_description').value.trim(),
+      price: $('f_price').value === '' ? NaN : Number($('f_price').value),
+      category: form.querySelector('[name=cat]:checked').value, fit: form.querySelector('[name=fit]:checked').value,
+      sizes: sortSizes([...picked, ...other.get()]), images: [...p.images],
+      color: $('f_color').value, accent: $('f_accent').value, active: $('f_active').checked, featured: $('f_featured').checked
+    });
+    const initial = JSON.stringify(collect());
+    const isDirty = () => JSON.stringify(collect()) !== initial;
+    dirtyCheck = isDirty;
+
+    function drawPreview() {
+      const d = collect();
+      $('preview').innerHTML = `<div class="pv-img">${d.images.length ? `<img src="${esc(d.images[0])}" alt="">` : shirtSVG(d, 130)}${d.active ? '' : '<span class="badge hidden">Hidden</span>'}</div>
+        <div class="pv-body"><small>${esc([d.subtitle, d.fit === 'player' ? 'Player fit' : ''].filter(Boolean).join(' · ')) || '&nbsp;'}</small>
+        <strong>${esc(d.name) || '<span class="muted">Product name</span>'}</strong><span>${Number.isFinite(d.price) ? money(d.price) : '—'}</span></div>`;
     }
-    drawPhotos();
-    files.onchange = async () => {
-      const list = Array.from(files.files || []).slice(0, 8 - p.images.length); files.value = '';
-      uploading = list.length; drawPhotos();
-      for (const f of list) {
+    function changed() {
+      drawPreview();
+      $('descCount').textContent = `${$('f_description').value.length} / 1500`;
+      $('dirty').textContent = isDirty() ? 'Unsaved changes' : '';
+      $('phNote').textContent = p.images.length ? 'Not shown: this product has photos.' : 'Drawn in the store until you add photos.';
+      $('phPanel').classList.toggle('dim', p.images.length > 0);
+    }
+    function drawSizes() {
+      $('sizeRows').innerHTML = sizeRows();
+      $('sizeRows').querySelectorAll('[data-size]').forEach(b => b.onclick = () => {
+        const s = b.dataset.size; picked.has(s) ? picked.delete(s) : picked.add(s); drawSizes(); changed();
+      });
+      $('sizeRows').querySelectorAll('[data-all]').forEach(b => b.onclick = () => {
+        const list = SIZE_GROUPS.find(g => g[0] === b.dataset.all)[1];
+        const all = list.every(s => picked.has(s));
+        list.forEach(s => all ? picked.delete(s) : picked.add(s)); drawSizes(); changed();
+      });
+      $('sizesPanel').classList.remove('invalid');
+    }
+
+    function movePhoto(from, to) {
+      if (from === to) return;
+      const [x] = p.images.splice(from, 1); p.images.splice(to, 0, x); drawPhotos(); changed();
+    }
+    function drawPhotos() {
+      photosEl.innerHTML = p.images.map((src, i) => `<div class="photo ${i === 0 ? 'cover' : ''}" draggable="true" data-i="${i}">
+          <img src="${esc(src)}" alt="Photo ${i + 1}" draggable="false">${i === 0 ? '<span class="cover-tag">Cover</span>' : ''}
+          <div class="ctl">
+            ${i > 0 ? `<button type="button" data-cover="${i}" title="Make cover" aria-label="Make photo ${i + 1} the cover">★</button>` : ''}
+            <button type="button" data-l="${i}" aria-label="Move photo ${i + 1} left" ${i === 0 ? 'disabled' : ''}>←</button>
+            <button type="button" data-r="${i}" aria-label="Move photo ${i + 1} right" ${i === p.images.length - 1 ? 'disabled' : ''}>→</button>
+            <button type="button" data-x="${i}" aria-label="Remove photo ${i + 1}" class="rm">✕</button>
+          </div></div>`).join('')
+        + Array.from({ length: uploading }, () => '<div class="photo loading"><span class="spin"></span></div>').join('')
+        + (p.images.length + uploading < 8 ? `<button type="button" class="upload" id="addPh"><b>+</b>Add photos<small>or drop them here</small></button>` : '');
+      $('phCount').textContent = `${p.images.length} / 8`;
+      photosEl.querySelectorAll('[data-x]').forEach(b => b.onclick = () => { p.images.splice(+b.dataset.x, 1); drawPhotos(); changed(); });
+      photosEl.querySelectorAll('[data-l]').forEach(b => b.onclick = () => movePhoto(+b.dataset.l, +b.dataset.l - 1));
+      photosEl.querySelectorAll('[data-r]').forEach(b => b.onclick = () => movePhoto(+b.dataset.r, +b.dataset.r + 1));
+      photosEl.querySelectorAll('[data-cover]').forEach(b => b.onclick = () => movePhoto(+b.dataset.cover, 0));
+      photosEl.querySelectorAll('.photo[data-i]').forEach(el => {
+        const i = +el.dataset.i;
+        el.ondragstart = e => { dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); el.classList.add('dragging'); };
+        el.ondragend = () => { dragFrom = null; el.classList.remove('dragging'); photosEl.querySelectorAll('.over').forEach(x => x.classList.remove('over')); };
+        el.ondragover = e => { if (dragFrom === null) return; e.preventDefault(); el.classList.add('over'); };
+        el.ondragleave = () => el.classList.remove('over');
+        el.ondrop = e => { if (dragFrom === null) return; e.preventDefault(); e.stopPropagation(); const from = dragFrom; dragFrom = null; movePhoto(from, i); };
+      });
+      const add = $('addPh'); if (add) add.onclick = () => files.click();
+    }
+    const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
+    photosEl.ondragover = e => { if (!hasFiles(e)) return; e.preventDefault(); photosEl.classList.add('drop'); };
+    photosEl.ondragleave = e => { if (!photosEl.contains(e.relatedTarget)) photosEl.classList.remove('drop'); };
+    photosEl.ondrop = e => { if (!hasFiles(e)) return; e.preventDefault(); photosEl.classList.remove('drop'); upload(e.dataTransfer.files); };
+    files.onchange = () => { upload(files.files); files.value = ''; };
+    async function upload(fileList) {
+      const room = 8 - p.images.length - uploading;
+      const list = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+      if (list.length > room) toast(`Only ${room} more photo${room === 1 ? '' : 's'} fit (8 max).`);
+      const batch = list.slice(0, Math.max(0, room));
+      if (!batch.length) return;
+      uploading += batch.length; drawPhotos();
+      for (const f of batch) {
         try {
           const blob = await resizeImage(f);
           const path = `${p.id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
@@ -183,47 +353,51 @@
           if (error) throw error;
           p.images.push(sb.storage.from('product-images').getPublicUrl(path).data.publicUrl);
         } catch (e) { toast(e.message || 'Upload failed'); }
-        uploading--; drawPhotos();
+        uploading--; drawPhotos(); changed();
       }
-    };
+    }
 
-    document.getElementById('pf').onsubmit = async e => {
+    drawPhotos(); drawSizes(); changed();
+    form.addEventListener('input', e => { e.target.closest('.field')?.classList.remove('invalid'); changed(); });
+    form.addEventListener('change', changed);
+    if (!existing) $('f_name').focus();
+
+    function fail(msg, el) {
+      $('perr').textContent = msg;
+      if (el) { el.classList.add('invalid'); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.querySelector('input,textarea')?.focus({ preventScroll: true }); }
+    }
+    form.onsubmit = async e => {
       e.preventDefault();
-      const err = document.getElementById('perr'); err.textContent = '';
-      if (uploading) { err.textContent = 'Wait for the photos to finish uploading.'; return; }
-      const v = id => document.getElementById(id);
-      const name = v('f_name').value.trim();
-      const price = Number(v('f_price').value);
-      const sizes = v('f_sizes').value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
-      if (!name) { err.textContent = 'Give the product a name.'; return; }
-      if (!Number.isFinite(price) || price < 0) { err.textContent = 'Enter a valid price.'; return; }
-      if (!sizes.length) { err.textContent = 'Add at least one size.'; return; }
-      const row = {
-        name, subtitle: v('f_subtitle').value.trim(), price, category: v('f_category').value, fit: v('f_fit').value,
-        description: v('f_description').value.trim(), sizes, sort: parseInt(v('f_sort').value, 10) || 0, images: p.images,
-        color: v('f_color').value, accent: v('f_accent').value, active: v('f_active').checked, featured: v('f_featured').checked,
-        updated_at: new Date().toISOString()
-      };
-      const btn = document.getElementById('save'); btn.disabled = true; btn.textContent = 'Saving…';
+      $('perr').textContent = '';
+      if (uploading) return fail('Wait for the photos to finish uploading.');
+      const d = collect();
+      if (!d.name) return fail('Give the product a name.', $('f_name').closest('.field'));
+      if (!Number.isFinite(d.price) || d.price < 0) return fail('Enter a price of 0 or more.', $('f_price').closest('.field'));
+      if (!d.sizes.length) return fail('Pick at least one size.', $('sizesPanel'));
+      const row = { ...d, updated_at: new Date().toISOString() };
+      const btn = $('save'); btn.disabled = true; btn.textContent = 'Saving…';
       let res;
       if (existing) res = await sb.from('products').update(row).eq('id', p.id).select().single();
       else {
-        let slug = slugify(name);
+        let slug = slugify(d.name);
         if (products.some(x => x.slug === slug)) slug += '-' + Math.random().toString(36).slice(2, 6);
-        res = await sb.from('products').insert({ ...row, id: p.id, slug }).select().single();
+        const sort = products.length ? Math.min(...products.map(x => Number(x.sort) || 0)) - 1 : 0; // new products go to the top
+        res = await sb.from('products').insert({ ...row, id: p.id, slug, sort }).select().single();
       }
-      if (res.error) { err.textContent = res.error.message; btn.disabled = false; btn.textContent = existing ? 'Save changes' : 'Create product'; return; }
+      if (res.error) { fail(res.error.message); btn.disabled = false; btn.textContent = existing ? 'Save changes' : 'Create product'; return; }
       if (existing) Object.assign(existing, res.data); else products.unshift(res.data);
       products.sort((a, b) => a.sort - b.sort);
-      toast(existing ? 'Saved. The store is updated.' : 'Product created and live in the store.');
+      dirtyCheck = null;
+      toast(existing ? 'Saved. The store is updated.' : (d.active ? 'Product created and live in the store.' : 'Product created (hidden).'));
       location.hash = '#products';
     };
-    const del = document.getElementById('del');
+    const del = $('del');
     if (del) del.onclick = async () => {
-      if (!confirm(`Delete “${p.name}”? Past orders keep their details. To take it down temporarily, use Hide instead.`)) return;
+      if (!confirm(`Delete “${p.name}”? Past orders keep their details. To take it down temporarily, switch off Visible instead.`)) return;
       const { error } = await sb.from('products').delete().eq('id', p.id);
       if (error) { toast(error.message); return; }
       products = products.filter(x => x.id !== p.id);
+      dirtyCheck = null;
       toast('Product deleted'); location.hash = '#products';
     };
   }
@@ -315,7 +489,7 @@
         <div class="field"><label for="s_paypal">PayPal.Me username</label><input id="s_paypal" required value="${esc(s.paypal_handle)}"></div>
         <div class="field"><label for="s_contact">Contact email (shown to customers)</label><input id="s_contact" type="email" value="${esc(s.contact_email)}"></div>
         <div class="field full"><label for="s_instr">Payment instructions (shown after checkout)</label><textarea id="s_instr" required>${esc(s.payment_instructions)}</textarea></div>
-        <div class="field"><label for="s_patches">Patch options (comma separated)</label><input id="s_patches" value="${esc((s.patch_options || []).join(', '))}"></div>
+        <div class="field full"><label>Patch options <span class="hint">· type one and press Enter</span></label><div id="s_patches"></div></div>
         <div class="field"><label for="s_patch_price">Patch price (USD)</label><input id="s_patch_price" type="number" min="0" step="0.01" value="${Number(s.patch_price)}"></div>
         <div class="field"><label for="s_pers_price">Name + number price (USD)</label><input id="s_pers_price" type="number" min="0" step="0.01" value="${Number(s.personalization_price)}"></div>
         <div class="field"><label for="s_delivery">Delivery estimate</label><input id="s_delivery" value="${esc(s.delivery_estimate)}"></div>
@@ -323,13 +497,14 @@
         <p class="err full" id="serr"></p>
         <div class="full"><button class="btn" type="submit">Save settings</button></div>
       </form>`;
+    const patches = chipInput(document.getElementById('s_patches'), s.patch_options || [], { placeholder: 'e.g. Champions League', max: 10 });
     document.getElementById('sf').onsubmit = async e => {
       e.preventDefault();
       const v = id => document.getElementById(id).value;
       const row = {
         paypal_handle: v('s_paypal').trim().replace(/^@/, '').replace(/^https?:\/\/(www\.)?paypal\.me\//i, '').replace(/\/.*$/, ''),
         contact_email: v('s_contact').trim(), payment_instructions: v('s_instr').trim(),
-        patch_options: [...new Set(v('s_patches').split(',').map(x => x.trim()).filter(Boolean))].slice(0, 10),
+        patch_options: patches.get(),
         patch_price: Number(v('s_patch_price')), personalization_price: Number(v('s_pers_price')),
         delivery_estimate: v('s_delivery').trim(), return_days: parseInt(v('s_returns'), 10) || 0, updated_at: new Date().toISOString()
       };
@@ -340,6 +515,14 @@
       settings = data; toast('Settings saved. The store is updated.');
     };
   }
+
+  window.addEventListener('beforeunload', e => { if (dirtyCheck && dirtyCheck()) { e.preventDefault(); e.returnValue = ''; } });
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      const f = document.getElementById('pf') || document.getElementById('sf');
+      if (f) { e.preventDefault(); f.requestSubmit(); }
+    }
+  });
 
   init();
 })();
