@@ -352,3 +352,13 @@ dialog.zoom button{position:absolute;top:-14px;right:-14px;width:40px;height:40p
 #orderPay{margin:4px 0 14px}
 #orderPayErr:empty{display:none}
 .co-btn[hidden],[hidden]{display:none!important}
+
+/* product page: quantity + add to cart on one row */
+.pdp-err{margin:16px 2px 0}
+.buy-row{display:flex;gap:10px;align-items:stretch;margin-top:22px}
+.pdp-err:not(:empty)+.buy-row{margin-top:10px}
+.buy-row .qty{flex:none;height:58px;background:#fff}
+.buy-row .qty button{width:42px;height:100%;font-size:20px;font-weight:700;color:#0E4D2E}
+.buy-row .qty span{min-width:26px;font-size:17px}
+.buy-row #addBtn{flex:1;min-width:0;min-height:58px;padding:0 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
+.buy-row #addBtn[disabled]{opacity:.55;cursor:not-allowed}

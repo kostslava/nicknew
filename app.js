@@ -244,10 +244,11 @@
         <input type="hidden" id="patch" value="">` : ''}
         <div class="opt-label"><label for="perso">Name and number</label><span class="hint">+${money(s.personalization_price)}</span></div>
         <div class="field"><input id="perso" maxlength="24" placeholder="e.g. SMITH 9 (leave empty for none)"></div>
-        <div class="opt-label"><span>Quantity</span></div>
-        <div class="qty"><button data-qty="-1" aria-label="Less">−</button><span id="qtyV">1</span><button data-qty="1" aria-label="More">+</button></div>
-        <p class="err" id="pdpErr" style="min-height:20px;margin:14px 0 6px"></p>
-        <button class="btn block green" id="addBtn" ${firstInStock ? '' : 'disabled'}>${firstInStock ? `Add to cart · ${money(firstInStock.price)}` : 'Out of stock'}</button>
+        <p class="err pdp-err" id="pdpErr" role="alert"></p>
+        <div class="buy-row">
+          <div class="qty" role="group" aria-label="Quantity"><button data-qty="-1" aria-label="Less">−</button><span id="qtyV" aria-live="polite">1</span><button data-qty="1" aria-label="More">+</button></div>
+          <button class="btn green" id="addBtn" ${firstInStock ? '' : 'disabled'}>${firstInStock ? `Add to cart · ${money(firstInStock.price)}` : 'Out of stock'}</button>
+        </div>
         <div class="perks">
           <div><b>Shipping</b><span>Free · arrives in ${esc(s.delivery_estimate)}</span></div>
           <div><b>Returns</b><span>${s.return_days} days on unworn, non-custom shirts</span></div>
